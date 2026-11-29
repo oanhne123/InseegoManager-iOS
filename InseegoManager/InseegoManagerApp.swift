@@ -22,6 +22,8 @@ struct InseegoManagerApp: App {
                                     WifiView()
                                 case .vpnDns:
                                     VpnDnsView()
+                                case .rebootLog:
+                                    RebootLogView()
                                 case .lanIp:
                                     LanIpView()
                                 case .sms:

@@ -6,6 +6,7 @@ enum AppRoute: String, CaseIterable, Identifiable, Hashable {
     case battery
     case wifi
     case vpnDns
+    case rebootLog
     case lanIp
     case sms
     case changePassword

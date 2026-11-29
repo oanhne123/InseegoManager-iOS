@@ -162,6 +162,25 @@ private struct VpnDnsActionResponse: Decodable {
     let ip: String?
 }
 
+struct RebootLogResponse: Decodable, Sendable {
+    let ok: Bool
+    let logger_status: String?
+    let modem_level: String?
+    let modem_crashes: Int?
+    let wlan_level: String?
+    let wlan_crashes: Int?
+    let log_b64: String?
+    let error: String?
+
+    var decodedLogText: String {
+        guard let b64 = log_b64, !b64.isEmpty,
+              let data = Data(base64Encoded: b64) else {
+            return ""
+        }
+        return String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
+    }
+}
+
 enum VpnDnsApiError: LocalizedError {
     case invalidUrl
     case unauthorized
@@ -340,6 +359,25 @@ final class VpnDnsApi {
             ip: ip, token: token, method: "GET", path: "/api/ip", timeout: 12
         )
         return resp.ip ?? ""
+    }
+
+    func getRebootLog(ip: String, token: String) async throws -> RebootLogResponse {
+        let resp: RebootLogResponse = try await send(
+            ip: ip, token: token, method: "GET", path: "/api/rebootlog", timeout: 12
+        )
+        if !resp.ok {
+            throw VpnDnsApiError.serverError(resp.error ?? "rebootlog_failed")
+        }
+        return resp
+    }
+
+    func clearRebootLog(ip: String, token: String) async throws {
+        let resp: VpnDnsActionResponse = try await send(
+            ip: ip, token: token, method: "POST", path: "/api/rebootlog/clear", timeout: 10
+        )
+        if !resp.ok {
+            throw VpnDnsApiError.serverError(resp.error ?? "clear_failed")
+        }
     }
 
     static func formatUptime(_ seconds: Int) -> String {
