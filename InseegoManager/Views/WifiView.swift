@@ -8,6 +8,10 @@ struct WifiView: View {
     @State private var isOpenNetwork = false
     @State private var isLoading = false
 
+    @State private var deepSleep: DeepSleepOption = .min30
+    @State private var deepSleepLoaded = false
+    @State private var isSavingSleep = false
+
     var body: some View {
         Form {
             Section("Cấu hình Wi-Fi chính") {
@@ -16,21 +20,41 @@ struct WifiView: View {
                 SecureField(isOpenNetwork ? "Mạng đang mở (để trống nếu giữ nguyên)" : "Mật khẩu Wi-Fi mới (để trống nếu giữ nguyên)", text: $password)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-            }
 
-            Section {
                 Button {
                     Task { await saveWifi() }
                 } label: {
                     HStack {
                         if isLoading { ProgressView() }
-                        Text("Lưu cài đặt Wi-Fi")
+                        Text("Lưu tên & mật khẩu Wi-Fi")
                     }
                     .frame(maxWidth: .infinity)
                 }
                 .disabled(isLoading || ssid.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+
+            Section {
+                Picker("Tự động ngủ (tắt Wi-Fi)", selection: $deepSleep) {
+                    ForEach(DeepSleepOption.allCases) { opt in
+                        Text(opt.label).tag(opt)
+                    }
+                }
+                .disabled(!deepSleepLoaded && isLoading)
+
+                Button {
+                    Task { await saveDeepSleep() }
+                } label: {
+                    HStack {
+                        if isSavingSleep { ProgressView() }
+                        Text("Lưu chế độ ngủ Wi-Fi")
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .disabled(isSavingSleep || isLoading)
+            } header: {
+                Text("Chế độ ngủ Wi-Fi (Sleep)")
             } footer: {
-                Text("Nếu đổi tên hoặc mật khẩu Wi-Fi đang kết nối, iPhone có thể bị ngắt kết nối Wi-Fi tạm thời và cần kết nối lại.")
+                Text("Chọn thời gian không hoạt động trước khi M2000 chuyển sang chế độ ngủ (tắt Wi-Fi). Chọn \"Không bao giờ\" để Wi-Fi luôn bật liên tục.")
             }
         }
         .navigationTitle("Cài đặt Wi-Fi")
@@ -51,6 +75,11 @@ struct WifiView: View {
         } catch {
             appVM.handleError(error)
         }
+
+        if let rawSleep = try? await NvtlApi.shared.getDeepSleep(session: session) {
+            deepSleep = DeepSleepOption(rawValue: rawSleep.trimmingCharacters(in: .whitespacesAndNewlines)) ?? .min30
+            deepSleepLoaded = true
+        }
     }
 
     private func saveWifi() async {
@@ -67,6 +96,21 @@ struct WifiView: View {
             appVM.alertMessage = res == .sentConnectionLost
                 ? "Đã gửi cấu hình Wi-Fi mới (thiết bị đã áp dụng và khởi động lại Wi-Fi)."
                 : "Đã lưu cấu hình Wi-Fi thành công."
+        } catch {
+            appVM.handleError(error)
+        }
+    }
+
+    private func saveDeepSleep() async {
+        guard let session = appVM.session else { return }
+        isSavingSleep = true
+        defer { isSavingSleep = false }
+        do {
+            let res = try await NvtlApi.shared.setDeepSleep(session: session, value: deepSleep.rawValue)
+            appVM.alertTitle = "Chế độ ngủ Wi-Fi"
+            appVM.alertMessage = res == .rejected
+                ? "Thiết bị từ chối lưu cài đặt chế độ ngủ Wi-Fi."
+                : "Đã lưu chế độ ngủ Wi-Fi: \(deepSleep.label)."
         } catch {
             appVM.handleError(error)
         }

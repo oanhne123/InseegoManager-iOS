@@ -10,6 +10,7 @@ final class AppViewModel: ObservableObject {
     @Published var tempInfo: TempInfo?
     @Published var dataUsage: DataUsage?
     @Published var radio5gEnabled: Bool?
+    @Published var uptimeSeconds: Int?
 
     @Published var isLiveEnabled = true
     @Published var lastUpdated: Date?
@@ -52,6 +53,9 @@ final class AppViewModel: ObservableObject {
             self.nrInfo = try? await NvtlApi.shared.getNrInfo(session: session)
             self.tempInfo = try? await NvtlApi.shared.getTemperature(session: session)
             self.dataUsage = try? await NvtlApi.shared.getDataUsage(session: session)
+            if let ping = await VpnDnsApi.shared.ping(ip: session.ip), let up = ping.uptime_sec {
+                self.uptimeSeconds = up
+            }
             if self.radio5gEnabled == nil {
                 self.radio5gEnabled = try? await NvtlApi.shared.getRadio5gEnabled(session: session)
             }
@@ -76,6 +80,9 @@ final class AppViewModel: ObservableObject {
             self.nrInfo = try? await NvtlApi.shared.getNrInfo(session: session)
             self.tempInfo = try? await NvtlApi.shared.getTemperature(session: session)
             self.dataUsage = try? await NvtlApi.shared.getDataUsage(session: session)
+            if let ping = await VpnDnsApi.shared.ping(ip: session.ip), let up = ping.uptime_sec {
+                self.uptimeSeconds = up
+            }
             self.lastUpdated = Date()
         } catch {
             if case NvtlError.sessionExpired = error {
@@ -113,6 +120,7 @@ final class AppViewModel: ObservableObject {
         tempInfo = nil
         dataUsage = nil
         radio5gEnabled = nil
+        uptimeSeconds = nil
         lastUpdated = nil
     }
 

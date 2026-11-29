@@ -5,12 +5,35 @@ enum AppRoute: String, CaseIterable, Identifiable, Hashable {
     case signalChart
     case battery
     case wifi
+    case vpnDns
     case lanIp
     case sms
     case changePassword
     case debugLog
 
     var id: String { rawValue }
+}
+
+enum DeepSleepOption: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case min5 = "5"
+    case min10 = "10"
+    case min15 = "15"
+    case min30 = "30"
+    case min60 = "60"
+    case never = "0"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .min5: return "Sau 5 phút"
+        case .min10: return "Sau 10 phút"
+        case .min15: return "Sau 15 phút"
+        case .min30: return "Sau 30 phút"
+        case .min60: return "Sau 60 phút"
+        case .never: return "Không bao giờ (Luôn bật Wi-Fi)"
+        }
+    }
 }
 
 enum PowerAction {

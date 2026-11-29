@@ -9,7 +9,8 @@ final class NvtlApi {
     private static let knownPaths: [String: [String]] = [
         "wifi_primary_settings": ["/wifi/"],
         "lan": ["/lan/"],
-        "set_passcode": ["/adminpassword/"]
+        "set_passcode": ["/adminpassword/"],
+        "preferences": ["/preferences/"]
     ]
     private static let menuClasses: [String: String] = [
         "wifi_primary_settings": "settings-hotspot-primary",
@@ -1031,6 +1032,22 @@ final class NvtlApi {
         guard let pageUrl = URL(string: page.finalUrl),
               let actionUrl = form.action.isEmpty ? pageUrl : URL(string: form.action, relativeTo: pageUrl)?.absoluteURL else {
             throw NvtlError.api("Action form Wi-Fi không hợp lệ.")
+        }
+        return try await submitSettingsForm(session: session, actionUrl: actionUrl, pairs: pairs, refererUrl: pageUrl)
+    }
+
+    func getDeepSleep(session: NvtlSession) async throws -> String {
+        let (_, form) = try await openAppForm(session: session, key: "preferences", formId: "preferencesForm")
+        return getField(form.pairs, "deepSleep") ?? "30"
+    }
+
+    func setDeepSleep(session: NvtlSession, value: String) async throws -> SaveResult {
+        let (page, form) = try await openAppForm(session: session, key: "preferences", formId: "preferencesForm")
+        var pairs = form.pairs
+        setField(&pairs, "deepSleep", value)
+        guard let pageUrl = URL(string: page.finalUrl),
+              let actionUrl = form.action.isEmpty ? pageUrl : URL(string: form.action, relativeTo: pageUrl)?.absoluteURL else {
+            throw NvtlError.api("Action form Preferences không hợp lệ.")
         }
         return try await submitSettingsForm(session: session, actionUrl: actionUrl, pairs: pairs, refererUrl: pageUrl)
     }

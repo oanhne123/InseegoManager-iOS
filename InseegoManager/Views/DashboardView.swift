@@ -18,7 +18,8 @@ struct DashboardView: View {
         MenuItem(route: .deviceInfo, title: "Thiết bị & Khóa băng", subtitle: "4G/5G NR, Quét băng, APN, TTL, IMEI", icon: "antenna.radiowaves.left.and.right", color: .blue),
         MenuItem(route: .signalChart, title: "Biểu đồ sóng trực tiếp", subtitle: "RSRP, SNR & Nhiệt độ theo thời gian thực", icon: "chart.xyaxis.line", color: .green),
         MenuItem(route: .battery, title: "Pin & Chế độ nguồn", subtitle: "Battery Health, Sạc thủ công, Router 24/7", icon: "battery.75", color: .orange),
-        MenuItem(route: .wifi, title: "Cài đặt Wi-Fi", subtitle: "Đổi tên mạng (SSID) & mật khẩu Wi-Fi", icon: "wifi", color: .indigo),
+        MenuItem(route: .wifi, title: "Cài đặt Wi-Fi", subtitle: "Tên mạng (SSID), mật khẩu & chế độ ngủ Wi-Fi", icon: "wifi", color: .indigo),
+        MenuItem(route: .vpnDns, title: "Cấu hình VPN & DNS", subtitle: "Đổi DNS chặn quảng cáo & bật/tắt OpenVPN qua Wi-Fi", icon: "shield.lefthalf.filled", color: .cyan),
         MenuItem(route: .lanIp, title: "Địa chỉ IP LAN", subtitle: "Xem hoặc đổi IP Gateway của máy", icon: "network", color: .teal),
         MenuItem(route: .sms, title: "Tin nhắn SMS", subtitle: "Đọc, gửi và xóa tin nhắn SIM", icon: "message.fill", color: .purple),
         MenuItem(route: .changePassword, title: "Đổi mật khẩu Admin", subtitle: "Cập nhật mật khẩu đăng nhập WebUI", icon: "key.fill", color: .pink),
@@ -112,6 +113,13 @@ struct DashboardView: View {
                         .clipShape(Capsule())
                     }
                     .buttonStyle(.plain)
+
+                    if let upSec = appVM.uptimeSeconds {
+                        Label(VpnDnsApi.formatUptime(upSec), systemImage: "clock.arrow.circlepath")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
 
                     if let updated = appVM.lastUpdated {
                         Text(updated, style: .time)

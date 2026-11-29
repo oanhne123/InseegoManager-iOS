@@ -1,0 +1,264 @@
+import Foundation
+
+struct DnsPresetItem: Identifiable, Hashable, Sendable {
+    let id: String
+    let name: String
+    let primary: String
+    let secondary: String
+    let subtitle: String
+    let isDefault: Bool
+
+    static let builtIn: [DnsPresetItem] = [
+        DnsPresetItem(id: "default", name: "Mặc định nhà mạng (Auto)", primary: "Auto", secondary: "", subtitle: "Khôi phục DNS gốc do SIM/nhà mạng cấp", isDefault: true),
+        DnsPresetItem(id: "adguard", name: "AdGuard DNS — Chặn quảng cáo", primary: "94.140.14.14", secondary: "94.140.15.15", subtitle: "Chặn quảng cáo, banner & tracker cho mọi thiết bị", isDefault: false),
+        DnsPresetItem(id: "adguard_family", name: "AdGuard Family — Chặn QC + 18+", primary: "94.140.14.15", secondary: "94.140.15.16", subtitle: "Chặn quảng cáo, SafeSearch & nội dung người lớn", isDefault: false),
+        DnsPresetItem(id: "cloudflare", name: "Cloudflare DNS (1.1.1.1)", primary: "1.1.1.1", secondary: "1.0.0.1", subtitle: "Độ trễ thấp, phản hồi nhanh & riêng tư", isDefault: false),
+        DnsPresetItem(id: "cloudflare_sec", name: "Cloudflare Bảo mật (1.1.1.2)", primary: "1.1.1.2", secondary: "1.0.0.2", subtitle: "Chặn tên miền chứa mã độc & lừa đảo", isDefault: false),
+        DnsPresetItem(id: "google", name: "Google Public DNS (8.8.8.8)", primary: "8.8.8.8", secondary: "8.8.4.4", subtitle: "Ổn định cao, phổ biến toàn cầu", isDefault: false),
+        DnsPresetItem(id: "quad9", name: "Quad9 Security (9.9.9.9)", primary: "9.9.9.9", secondary: "149.112.112.112", subtitle: "Chặn domain mã độc theo dữ liệu an ninh mạng", isDefault: false)
+    ]
+}
+
+struct VpnDnsPingResponse: Decodable, Sendable {
+    let ok: Bool
+    let service: String?
+    let version: String?
+    let uptime_sec: Int?
+}
+
+struct VpnDnsStatusResponse: Decodable, Sendable {
+    let ok: Bool
+    let uptime_sec: Int?
+    let dns_custom: String?
+    let dns_active: String?
+    let vpn_status: String?
+    let has_auth: Bool?
+    let profiles: [String]?
+    let error: String?
+}
+
+struct VpnGateCountryItem: Identifiable, Decodable, Hashable, Sendable {
+    var id: String { code }
+    let code: String
+    let count: Int
+    let ping: Int
+
+    var displayName: String {
+        let names: [String: String] = [
+            "JP": "Nhật Bản (JP)", "KR": "Hàn Quốc (KR)", "US": "Hoa Kỳ (US)",
+            "SG": "Singapore (SG)", "VN": "Việt Nam (VN)", "TW": "Đài Loan (TW)",
+            "HK": "Hồng Kông (HK)", "TH": "Thái Lan (TH)", "ID": "Indonesia (ID)",
+            "MY": "Malaysia (MY)", "DE": "Đức (DE)", "GB": "Anh (GB)",
+            "FR": "Pháp (FR)", "CA": "Canada (CA)", "AU": "Úc (AU)",
+            "NL": "Hà Lan (NL)", "IN": "Ấn Độ (IN)", "RU": "Nga (RU)"
+        ]
+        return names[code.uppercased()] ?? code.uppercased()
+    }
+}
+
+private struct VpnGateListResponse: Decodable {
+    let ok: Bool
+    let countries: [VpnGateCountryItem]?
+    let error: String?
+}
+
+private struct VpnDnsActionResponse: Decodable {
+    let ok: Bool
+    let error: String?
+    let ip: String?
+}
+
+enum VpnDnsApiError: LocalizedError {
+    case invalidUrl
+    case unauthorized
+    case unreachable(String)
+    case serverError(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidUrl:
+            return "Địa chỉ API không hợp lệ."
+        case .unauthorized:
+            return "Sai Token API (mặc định là m2000)."
+        case .unreachable(let detail):
+            return "Không kết nối được Wi-Fi API (cổng 8899): \(detail)"
+        case .serverError(let msg):
+            return "Lỗi từ M2000 API: \(msg)"
+        }
+    }
+}
+
+final class VpnDnsApi {
+    static let shared = VpnDnsApi()
+    static let defaultPort = 8899
+
+    private let session: URLSession
+
+    private init() {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 12
+        cfg.timeoutIntervalForResource = 25
+        cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+        self.session = URLSession(configuration: cfg)
+    }
+
+    private func makeUrl(ip: String, path: String, query: [(String, String)] = []) throws -> URL {
+        var comps = URLComponents()
+        comps.scheme = "http"
+        comps.host = ip.trimmingCharacters(in: .whitespacesAndNewlines)
+        comps.port = Self.defaultPort
+        comps.path = path
+        if !query.isEmpty {
+            comps.queryItems = query.map { URLQueryItem(name: $0.0, value: $0.1) }
+        }
+        guard let url = comps.url else { throw VpnDnsApiError.invalidUrl }
+        return url
+    }
+
+    private func send<T: Decodable>(
+        ip: String,
+        token: String?,
+        method: String = "GET",
+        path: String,
+        query: [(String, String)] = [],
+        timeout: TimeInterval = 12
+    ) async throws -> T {
+        let url = try makeUrl(ip: ip, path: path, query: query)
+        var req = URLRequest(url: url, timeoutInterval: timeout)
+        req.httpMethod = method
+        if let token, !token.isEmpty {
+            req.setValue(token, forHTTPHeaderField: "X-Api-Token")
+        }
+
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: req)
+        } catch {
+            throw VpnDnsApiError.unreachable(error.localizedDescription)
+        }
+
+        if let http = response as? HTTPURLResponse {
+            if http.statusCode == 401 {
+                throw VpnDnsApiError.unauthorized
+            }
+            if !(200..<300).contains(http.statusCode) {
+                let raw = String(data: data, encoding: .utf8) ?? "HTTP \(http.statusCode)"
+                throw VpnDnsApiError.serverError(raw)
+            }
+        }
+
+        do {
+            return try JSONDecoder().decode(T.self, from: data)
+        } catch {
+            throw VpnDnsApiError.serverError("Phản hồi JSON không hợp lệ: \(error.localizedDescription)")
+        }
+    }
+
+    func ping(ip: String) async -> VpnDnsPingResponse? {
+        try? await send(ip: ip, token: nil, method: "GET", path: "/api/ping", timeout: 2.5)
+    }
+
+    func getStatus(ip: String, token: String) async throws -> VpnDnsStatusResponse {
+        let resp: VpnDnsStatusResponse = try await send(ip: ip, token: token, method: "GET", path: "/api/status", timeout: 8)
+        if !resp.ok {
+            throw VpnDnsApiError.serverError(resp.error ?? "unknown")
+        }
+        return resp
+    }
+
+    func setDnsDefault(ip: String, token: String) async throws {
+        let resp: VpnDnsActionResponse = try await send(
+            ip: ip, token: token, method: "POST", path: "/api/dns/set",
+            query: [("mode", "default")]
+        )
+        if !resp.ok { throw VpnDnsApiError.serverError(resp.error ?? "dns_set_failed") }
+    }
+
+    func setDnsCustom(ip: String, token: String, primary: String, secondary: String) async throws {
+        var q: [(String, String)] = [("primary", primary)]
+        if !secondary.isEmpty {
+            q.append(("secondary", secondary))
+        }
+        let resp: VpnDnsActionResponse = try await send(
+            ip: ip, token: token, method: "POST", path: "/api/dns/set", query: q
+        )
+        if !resp.ok { throw VpnDnsApiError.serverError(resp.error ?? "dns_set_failed") }
+    }
+
+    func connectProfile(ip: String, token: String, profile: String) async throws {
+        let resp: VpnDnsActionResponse = try await send(
+            ip: ip, token: token, method: "POST", path: "/api/vpn/connect",
+            query: [("profile", profile)], timeout: 15
+        )
+        if !resp.ok { throw VpnDnsApiError.serverError(resp.error ?? "vpn_connect_failed") }
+    }
+
+    func connectVpnGate(ip: String, token: String, country: String) async throws {
+        let resp: VpnDnsActionResponse = try await send(
+            ip: ip, token: token, method: "POST", path: "/api/vpn/connect",
+            query: [("vpngate", country)], timeout: 20
+        )
+        if !resp.ok { throw VpnDnsApiError.serverError(resp.error ?? "vpngate_failed") }
+    }
+
+    func stopVpn(ip: String, token: String) async throws {
+        let resp: VpnDnsActionResponse = try await send(
+            ip: ip, token: token, method: "POST", path: "/api/vpn/stop", timeout: 15
+        )
+        if !resp.ok { throw VpnDnsApiError.serverError(resp.error ?? "vpn_stop_failed") }
+    }
+
+    func getVpnGateCountries(ip: String, token: String) async throws -> [VpnGateCountryItem] {
+        let resp: VpnGateListResponse = try await send(
+            ip: ip, token: token, method: "GET", path: "/api/vpn/vpngate", timeout: 20
+        )
+        if !resp.ok { throw VpnDnsApiError.serverError(resp.error ?? "vpngate_list_failed") }
+        return resp.countries ?? []
+    }
+
+    func saveAuth(ip: String, token: String, user: String, pass: String) async throws {
+        let resp: VpnDnsActionResponse = try await send(
+            ip: ip, token: token, method: "POST", path: "/api/vpn/auth",
+            query: [("user", user), ("pass", pass)]
+        )
+        if !resp.ok { throw VpnDnsApiError.serverError(resp.error ?? "save_auth_failed") }
+    }
+
+    func clearAuth(ip: String, token: String) async throws {
+        let resp: VpnDnsActionResponse = try await send(
+            ip: ip, token: token, method: "POST", path: "/api/vpn/auth",
+            query: [("clear", "1")]
+        )
+        if !resp.ok { throw VpnDnsApiError.serverError(resp.error ?? "clear_auth_failed") }
+    }
+
+    func deleteProfile(ip: String, token: String, name: String) async throws {
+        let resp: VpnDnsActionResponse = try await send(
+            ip: ip, token: token, method: "POST", path: "/api/vpn/delete",
+            query: [("name", name)]
+        )
+        if !resp.ok { throw VpnDnsApiError.serverError(resp.error ?? "delete_failed") }
+    }
+
+    func getExternalIp(ip: String, token: String) async throws -> String {
+        let resp: VpnDnsActionResponse = try await send(
+            ip: ip, token: token, method: "GET", path: "/api/ip", timeout: 12
+        )
+        return resp.ip ?? ""
+    }
+
+    static func formatUptime(_ seconds: Int) -> String {
+        guard seconds >= 0 else { return "—" }
+        let d = seconds / 86400
+        let h = (seconds % 86400) / 3600
+        let m = (seconds % 3600) / 60
+        if d > 0 {
+            return "\(d)n \(h)g \(m)p"
+        } else if h > 0 {
+            return "\(h)g \(m)p"
+        } else {
+            return "\(m)p \(seconds % 60)s"
+        }
+    }
+}

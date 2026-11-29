@@ -127,7 +127,7 @@ struct LoginView: View {
                         Button {
                             Task { await checkConnection() }
                         } label: {
-                            Label("Kiểm tra 192.168.1.1", systemImage: "antenna.radiowaves.left.and.right")
+                            Label("Kiểm tra", systemImage: "antenna.radiowaves.left.and.right")
                                 .font(.footnote.weight(.medium))
                                 .frame(maxWidth: .infinity)
                         }
