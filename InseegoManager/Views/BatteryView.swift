@@ -15,6 +15,10 @@ struct BatteryView: View {
             if let info {
                 Section("Trạng thái Pin hiện tại") {
                     row("Mức pin", info.capacity.map { "\($0)%" } ?? "—")
+                    if let bt = appVM.batteryTelemetry {
+                        row("Thời gian ước tính", bt.fullEstimateLabel)
+                        row("Điện áp / Dòng / Công suất", bt.electricalSummary)
+                    }
                     row("Nguồn ngoài (USB/Sạc)", info.online ? "Đang cắm nguồn" : "Dùng pin")
                     row("Bảo vệ Pin (Battery Health)", info.enabled ? "Đang bật" : "Đang tắt")
                     row("Ngắt sạc thủ công", info.manualStop ? "Đang ngắt sạc" : "Không")
@@ -109,6 +113,7 @@ struct BatteryView: View {
             let b = try await NvtlApi.shared.getBatteryHealth(session: session)
             applyBatteryInfo(b)
             isRouter24 = try? await NvtlApi.shared.getBootMode(session: session)
+            await appVM.refreshPingTelemetry(ip: session.ip)
         } catch {
             appVM.handleError(error)
         }

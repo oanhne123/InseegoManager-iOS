@@ -11,6 +11,7 @@ final class AppViewModel: ObservableObject {
     @Published var dataUsage: DataUsage?
     @Published var radio5gEnabled: Bool?
     @Published var uptimeSeconds: Int?
+    @Published var batteryTelemetry: BatteryTelemetry?
 
     @Published var isLiveEnabled = true
     @Published var lastUpdated: Date?
@@ -53,9 +54,7 @@ final class AppViewModel: ObservableObject {
             self.nrInfo = try? await NvtlApi.shared.getNrInfo(session: session)
             self.tempInfo = try? await NvtlApi.shared.getTemperature(session: session)
             self.dataUsage = try? await NvtlApi.shared.getDataUsage(session: session)
-            if let ping = await VpnDnsApi.shared.ping(ip: session.ip), let up = ping.uptime_sec {
-                self.uptimeSeconds = up
-            }
+            await refreshPingTelemetry(ip: session.ip)
             if self.radio5gEnabled == nil {
                 self.radio5gEnabled = try? await NvtlApi.shared.getRadio5gEnabled(session: session)
             }
@@ -80,9 +79,7 @@ final class AppViewModel: ObservableObject {
             self.nrInfo = try? await NvtlApi.shared.getNrInfo(session: session)
             self.tempInfo = try? await NvtlApi.shared.getTemperature(session: session)
             self.dataUsage = try? await NvtlApi.shared.getDataUsage(session: session)
-            if let ping = await VpnDnsApi.shared.ping(ip: session.ip), let up = ping.uptime_sec {
-                self.uptimeSeconds = up
-            }
+            await refreshPingTelemetry(ip: session.ip)
             self.lastUpdated = Date()
         } catch {
             if case NvtlError.sessionExpired = error {
@@ -121,7 +118,25 @@ final class AppViewModel: ObservableObject {
         dataUsage = nil
         radio5gEnabled = nil
         uptimeSeconds = nil
+        batteryTelemetry = nil
         lastUpdated = nil
+    }
+
+    func refreshPingTelemetry(ip: String) async {
+        guard let ping = await VpnDnsApi.shared.ping(ip: ip) else { return }
+        if let up = ping.uptime_sec {
+            self.uptimeSeconds = up
+        }
+        if let cap = ping.batt_cap, cap >= 0 {
+            self.batteryTelemetry = BatteryTelemetry(
+                capacity: cap,
+                status: ping.batt_status ?? "",
+                isOnline: (ping.batt_online ?? 0) > 0,
+                currentMa: ping.batt_ma ?? 0,
+                voltageMv: ping.batt_volt_mv ?? 0,
+                fullMah: ping.batt_full_mah ?? 4400
+            )
+        }
     }
 
     func handleError(_ error: Error) {

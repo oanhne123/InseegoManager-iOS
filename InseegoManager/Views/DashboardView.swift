@@ -92,53 +92,42 @@ struct DashboardView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(appVM.deviceTitle)
                     .font(.headline)
+                    .lineLimit(1)
                 Text("IP: \(appVM.session?.ip ?? "—") • \(appVM.signal?.carrier.isEmpty == false ? appVM.signal!.carrier : "Đang đọc nhà mạng")")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                HStack(spacing: 8) {
-                    Button {
-                        appVM.isLiveEnabled.toggle()
-                    } label: {
-                        HStack(spacing: 4) {
-                            Circle()
-                                .fill(appVM.isLiveEnabled ? Color.green : Color.gray)
-                                .frame(width: 7, height: 7)
-                            Text(appVM.isLiveEnabled ? "Live 3s" : "Đã tạm dừng")
-                                .font(.caption2.weight(.semibold))
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background((appVM.isLiveEnabled ? Color.green : Color.gray).opacity(0.12))
-                        .foregroundStyle(appVM.isLiveEnabled ? .green : .secondary)
-                        .clipShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
+                    .lineLimit(1)
+                HStack(spacing: 5) {
+                    Image(systemName: "clock.arrow.circlepath")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.blue)
+                    Text("Uptime: \(appVM.uptimeSeconds.map { VpnDnsApi.formatUptime($0) } ?? "—")")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                }
+            }
 
-                    if let upSec = appVM.uptimeSeconds {
-                        Label(VpnDnsApi.formatUptime(upSec), systemImage: "clock.arrow.circlepath")
+            Spacer(minLength: 6)
+
+            if let batt = appVM.batteryTelemetry?.capacity ?? appVM.signal?.battery {
+                let isCharging = appVM.batteryTelemetry?.isOnline == true && appVM.batteryTelemetry?.isFull == false
+                VStack(alignment: .trailing, spacing: 4) {
+                    Label("\(batt)%", systemImage: isCharging ? "battery.100.bolt" : "battery.75")
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background((batt <= 20 ? Color.red : Color.green).opacity(0.12))
+                        .foregroundStyle(batt <= 20 ? .red : .green)
+                        .clipShape(Capsule())
+
+                    if let est = appVM.batteryTelemetry?.shortEstimateLabel {
+                        Text(est)
                             .font(.caption2.weight(.medium))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
-
-                    if let updated = appVM.lastUpdated {
-                        Text(updated, style: .time)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
                 }
-            }
-
-            Spacer()
-
-            if let batt = appVM.signal?.battery {
-                Label("\(batt)%", systemImage: "battery.75")
-                    .font(.caption.weight(.semibold))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(Color.green.opacity(0.12))
-                    .foregroundStyle(.green)
-                    .clipShape(Capsule())
             }
         }
         .padding(14)

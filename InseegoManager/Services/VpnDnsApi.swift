@@ -24,6 +24,100 @@ struct VpnDnsPingResponse: Decodable, Sendable {
     let service: String?
     let version: String?
     let uptime_sec: Int?
+    let batt_cap: Int?
+    let batt_status: String?
+    let batt_online: Int?
+    let batt_ma: Int?
+    let batt_volt_mv: Int?
+    let batt_full_mah: Int?
+}
+
+struct BatteryTelemetry: Sendable {
+    let capacity: Int
+    let status: String
+    let isOnline: Bool
+    let currentMa: Int
+    let voltageMv: Int
+    let fullMah: Int
+
+    var isFull: Bool {
+        status.lowercased().hasPrefix("full") || (isOnline && capacity >= 100)
+    }
+
+    var voltageV: Double { Double(voltageMv) / 1000.0 }
+    var powerW: Double { voltageV * Double(currentMa) / 1000.0 }
+
+    /// Cong thuc giong het nguon/batt.inc tren clockd M2000
+    var estimatedSeconds: Int? {
+        guard capacity >= 0, fullMah > 0 else { return nil }
+        if !isOnline {
+            guard currentMa > 20 else { return nil }
+            let remMah = Double(fullMah) * Double(capacity) / 100.0
+            return Int((remMah / Double(currentMa)) * 3600.0)
+        } else if isFull {
+            return 0
+        } else {
+            guard currentMa > 30 else { return nil }
+            let needMah = Double(fullMah) * Double(max(0, 100 - capacity)) / 100.0
+            return Int((needMah / Double(currentMa)) * 3600.0 * 1.15)
+        }
+    }
+
+    var shortEstimateLabel: String {
+        if !isOnline {
+            if let sec = estimatedSeconds, sec > 0 {
+                return "Còn ~\(Self.formatShort(sec))"
+            }
+            return "Đang tính..."
+        } else if isFull {
+            return "Pin đầy"
+        } else {
+            if let sec = estimatedSeconds, sec > 0 {
+                return "Đầy ~\(Self.formatShort(sec))"
+            }
+            return "Đang sạc"
+        }
+    }
+
+    var fullEstimateLabel: String {
+        if !isOnline {
+            if let sec = estimatedSeconds, sec > 0 {
+                return "Còn ~\(Self.formatLong(sec))"
+            }
+            return "Đang tính thời gian..."
+        } else if isFull {
+            return "Pin đầy"
+        } else {
+            if let sec = estimatedSeconds, sec > 0 {
+                return "Đầy sau ~\(Self.formatLong(sec))"
+            }
+            return "Đang sạc..."
+        }
+    }
+
+    var electricalSummary: String {
+        let vStr = String(format: "%.2f V", voltageV)
+        let pStr = String(format: "%.2f W", powerW)
+        return "\(vStr) • \(currentMa) mA • \(pStr)"
+    }
+
+    private static func formatShort(_ sec: Int) -> String {
+        let h = sec / 3600
+        let m = (sec % 3600) / 60
+        if h >= 1 {
+            return String(format: "%dg %02dp", h, m)
+        }
+        return "\(max(1, m))p"
+    }
+
+    private static func formatLong(_ sec: Int) -> String {
+        let h = sec / 3600
+        let m = (sec % 3600) / 60
+        if h >= 1 {
+            return String(format: "%d giờ %02d phút", h, m)
+        }
+        return "\(max(1, m)) phút"
+    }
 }
 
 struct VpnDnsStatusResponse: Decodable, Sendable {

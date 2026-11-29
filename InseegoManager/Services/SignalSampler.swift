@@ -52,7 +52,7 @@ enum SignalSampler {
                 tech = "5G NR"
                 let nrBand = formatBand(nr?.activeBand, fallback: nr?.band)
                 let lteBand = formatBand(lte?.band, fallback: nil)
-                band = (lteBand != "—" && nrBand != "—") ? "\(nrBand) + \(lteBand)" : nrBand
+                band = (lteBand != "—" && nrBand != "—" && lteBand != nrBand) ? "\(nrBand) + \(lteBand)" : nrBand
                 bars = nr?.bars ?? lte?.bars
                 if let p = nr?.pci, !p.isEmpty {
                     pci = p
