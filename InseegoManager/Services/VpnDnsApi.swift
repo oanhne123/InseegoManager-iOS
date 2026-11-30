@@ -435,6 +435,32 @@ final class VpnDnsApi {
         return resp
     }
 
+    // MARK: - Data Usage (Cycle, Reset Day, Limit, Offset & History)
+
+    func getDataUsageFull(ip: String, token: String) async throws -> DataUsageFullResponse {
+        let resp: DataUsageFullResponse = try await send(
+            ip: ip, token: token, method: "GET", path: "/api/datausage", timeout: 10
+        )
+        if !resp.ok { throw VpnDnsApiError.serverError("datausage_failed") }
+        return resp
+    }
+
+    func setDataUsageConfig(ip: String, token: String, resetDay: Int, limitMb: Int, setUsedMb: Double?) async throws -> DataUsageFullResponse {
+        var q: [(String, String)] = [
+            ("reset_day", "\(resetDay)"),
+            ("limit_mb", "\(limitMb)")
+        ]
+        if let setUsedMb {
+            q.append(("set_used_mb", String(format: "%.2f", setUsedMb)))
+        }
+        let resp: DataUsageFullResponse = try await send(
+            ip: ip, token: token, method: "POST", path: "/api/datausage/config",
+            query: q, timeout: 10
+        )
+        if !resp.ok { throw VpnDnsApiError.serverError("datausage_config_failed") }
+        return resp
+    }
+
     static func formatUptime(_ seconds: Int) -> String {
         guard seconds >= 0 else { return "—" }
         let d = seconds / 86400
@@ -499,4 +525,50 @@ struct CloudServiceStatus: Decodable, Sendable {
     let enabled: Bool
     let running: Bool
     let msg: String?
+}
+
+struct DailyUsageItem: Decodable, Identifiable, Hashable, Sendable {
+    let date: String
+    let tx: Int64
+    let rx: Int64
+    let total: Int64
+
+    var id: String { date }
+}
+
+struct DataUsageFullResponse: Decodable, Sendable {
+    let ok: Bool
+    let today: String?
+    let today_bytes: Int64?
+    let cycle_start: String?
+    let cycle_end: String?
+    let next_reset: String?
+    let days_left: Int?
+    let reset_day: Int?
+    let limit_mb: Int?
+    let cycle_raw_bytes: Int64?
+    let offset_bytes: Int64?
+    let cycle_used_bytes: Int64?
+    let session_rx: Int64?
+    let session_tx: Int64?
+    let session_total: Int64?
+    let session_sec: Int?
+    let daily: [DailyUsageItem]?
+
+    var limitBytes: Int64 {
+        Int64(limit_mb ?? 0) * 1_048_576
+    }
+
+    var usedBytes: Int64 {
+        cycle_used_bytes ?? 0
+    }
+
+    var usedProgress: Double {
+        guard limitBytes > 0 else { return 0 }
+        return min(1.0, max(0.0, Double(usedBytes) / Double(limitBytes)))
+    }
+
+    var remainingBytes: Int64 {
+        max(0, limitBytes - usedBytes)
+    }
 }

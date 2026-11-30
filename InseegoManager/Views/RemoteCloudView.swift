@@ -126,6 +126,8 @@ final class RemoteCloudViewModel: ObservableObject {
     @Published var rebootEvents: [ParsedRebootEvent] = []
     @Published var rawRebootLog: String = ""
     @Published var isLoadingLog = false
+    @Published var dataUsage: DataUsageFullResponse?
+    @Published var isLoadingDataUsage = false
     @Published var isRefreshing = false
 
     private let client = SimpleMqttClient()
@@ -172,7 +174,8 @@ final class RemoteCloudViewModel: ObservableObject {
             subscriptions: [
                 "\(prefix)/status",
                 "\(prefix)/resp",
-                "\(prefix)/rebootlog"
+                "\(prefix)/rebootlog",
+                "\(prefix)/datausage"
             ]
         )
     }
@@ -197,6 +200,8 @@ final class RemoteCloudViewModel: ObservableObject {
 
         if action == "rebootlog" {
             isLoadingLog = true
+        } else if action == "datausage" || action == "datausage_set" {
+            isLoadingDataUsage = true
         } else if action == "refresh" {
             isRefreshing = true
         }
@@ -219,6 +224,8 @@ final class RemoteCloudViewModel: ObservableObject {
                 }
                 if resp.action == "rebootlog" {
                     isLoadingLog = false
+                } else if resp.action == "datausage" || resp.action == "datausage_set" {
+                    isLoadingDataUsage = false
                 }
             }
         } else if topic == "\(prefix)/rebootlog" {
@@ -226,6 +233,11 @@ final class RemoteCloudViewModel: ObservableObject {
             if let resp = try? JSONDecoder().decode(RebootLogResponse.self, from: data) {
                 rawRebootLog = resp.decodedLogText
                 rebootEvents = RebootLogParser.parse(rawRebootLog)
+            }
+        } else if topic == "\(prefix)/datausage" {
+            isLoadingDataUsage = false
+            if let decoded = try? JSONDecoder().decode(DataUsageFullResponse.self, from: data) {
+                dataUsage = decoded
             }
         }
     }
@@ -517,6 +529,18 @@ struct RemoteCloudView: View {
             .buttonStyle(.plain)
 
             NavigationLink {
+                RemoteDataUsageView(vm: vm)
+            } label: {
+                menuCard(
+                    title: "Dữ liệu đã dùng",
+                    subtitle: dataUsageMenuSubtitle,
+                    icon: "chart.bar.fill",
+                    color: .purple
+                )
+            }
+            .buttonStyle(.plain)
+
+            NavigationLink {
                 RemoteVpnDnsView(vm: vm)
             } label: {
                 menuCard(
@@ -597,6 +621,15 @@ struct RemoteCloudView: View {
         let state = (st.wifi_enabled ?? 1) > 0 ? "Đang bật" : "Đang tắt"
         let cnt = st.wifi_clients_count ?? (st.wifi_clients?.count ?? 0)
         return "\(ssid) (\(state)) • \(cnt) máy kết nối • Ngủ: \(st.deepSleepLabel)"
+    }
+
+    private var dataUsageMenuSubtitle: String {
+        guard let du = vm.dataUsage else { return "Chu kỳ tháng, ngày reset, đặt mốc & lịch sử 14 ngày" }
+        let usedStr = AppViewModel.formatBytes(du.usedBytes)
+        if du.limitBytes > 0 {
+            return "Chu kỳ: \(usedStr) / \(AppViewModel.formatBytes(du.limitBytes)) • Reset ngày \(du.reset_day ?? 1)"
+        }
+        return "Chu kỳ: \(usedStr) • Reset ngày \(du.reset_day ?? 1)"
     }
 
     private var vpnDnsMenuSubtitle: String {

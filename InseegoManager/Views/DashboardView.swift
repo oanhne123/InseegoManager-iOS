@@ -22,6 +22,7 @@ struct DashboardView: View {
         MenuItem(route: .signalChart, title: "Biểu đồ sóng trực tiếp", subtitle: "RSRP, SNR & Nhiệt độ theo thời gian thực", icon: "chart.xyaxis.line", color: .green),
         MenuItem(route: .battery, title: "Pin & Chế độ nguồn", subtitle: "Battery Health, Sạc thủ công, Router 24/7", icon: "battery.75", color: .orange),
         MenuItem(route: .wifi, title: "Cài đặt Wi-Fi", subtitle: "Tên mạng (SSID), mật khẩu & chế độ ngủ Wi-Fi", icon: "wifi", color: .indigo),
+        MenuItem(route: .dataUsage, title: "Dữ liệu đã dùng", subtitle: "Chu kỳ tháng, ngày reset, đặt mốc & lịch sử 14 ngày", icon: "chart.bar.fill", color: .purple),
         MenuItem(route: .vpnDns, title: "Cấu hình VPN & DNS", subtitle: "Đổi DNS chặn quảng cáo & bật/tắt OpenVPN qua Wi-Fi", icon: "shield.lefthalf.filled", color: .cyan),
         MenuItem(route: .rebootLog, title: "Nhật ký chống Reboot", subtitle: "Theo dõi crash 5G, tự hồi sóng & dịch lỗi Tiếng Việt", icon: "checkmark.shield.fill", color: .mint),
         MenuItem(route: .remoteCloud, title: "Điều khiển từ xa (Cloud)", subtitle: "Kết nối M2000 từ bất cứ đâu qua EMQX Cloud", icon: "icloud.fill", color: .blue),

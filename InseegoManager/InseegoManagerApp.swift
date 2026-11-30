@@ -20,6 +20,8 @@ struct InseegoManagerApp: App {
                                     BatteryView()
                                 case .wifi:
                                     WifiView()
+                                case .dataUsage:
+                                    DataUsageView()
                                 case .vpnDns:
                                     VpnDnsView()
                                 case .rebootLog:
