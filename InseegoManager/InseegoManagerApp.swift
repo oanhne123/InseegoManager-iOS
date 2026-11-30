@@ -24,6 +24,8 @@ struct InseegoManagerApp: App {
                                     VpnDnsView()
                                 case .rebootLog:
                                     RebootLogView()
+                                case .remoteCloud:
+                                    RemoteCloudView()
                                 case .lanIp:
                                     LanIpView()
                                 case .sms:
@@ -39,8 +41,13 @@ struct InseegoManagerApp: App {
                     NavigationStack {
                         LoginView()
                             .navigationDestination(for: AppRoute.self) { route in
-                                if route == .debugLog {
+                                switch route {
+                                case .debugLog:
                                     DebugLogView()
+                                case .remoteCloud:
+                                    RemoteCloudView()
+                                default:
+                                    EmptyView()
                                 }
                             }
                     }

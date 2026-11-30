@@ -21,6 +21,7 @@ struct DashboardView: View {
         MenuItem(route: .wifi, title: "Cài đặt Wi-Fi", subtitle: "Tên mạng (SSID), mật khẩu & chế độ ngủ Wi-Fi", icon: "wifi", color: .indigo),
         MenuItem(route: .vpnDns, title: "Cấu hình VPN & DNS", subtitle: "Đổi DNS chặn quảng cáo & bật/tắt OpenVPN qua Wi-Fi", icon: "shield.lefthalf.filled", color: .cyan),
         MenuItem(route: .rebootLog, title: "Nhật ký chống Reboot", subtitle: "Theo dõi crash 5G, tự hồi sóng & dịch lỗi Tiếng Việt", icon: "checkmark.shield.fill", color: .mint),
+        MenuItem(route: .remoteCloud, title: "Điều khiển từ xa (Cloud)", subtitle: "Kết nối M2000 từ bất cứ đâu qua EMQX Cloud", icon: "icloud.fill", color: .blue),
         MenuItem(route: .lanIp, title: "Địa chỉ IP LAN", subtitle: "Xem hoặc đổi IP Gateway của máy", icon: "network", color: .teal),
         MenuItem(route: .sms, title: "Tin nhắn SMS", subtitle: "Đọc, gửi và xóa tin nhắn SIM", icon: "message.fill", color: .purple),
         MenuItem(route: .changePassword, title: "Đổi mật khẩu Admin", subtitle: "Cập nhật mật khẩu đăng nhập WebUI", icon: "key.fill", color: .pink),

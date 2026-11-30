@@ -141,6 +141,15 @@ struct LoginView: View {
                         }
                         .buttonStyle(.bordered)
                     }
+
+                    NavigationLink(value: AppRoute.remoteCloud) {
+                        Label("Điều khiển từ xa (Cloud MQTT)", systemImage: "icloud.and.arrow.up.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(.cyan)
                 }
                 .padding(18)
                 .background(Color(.systemBackground))
