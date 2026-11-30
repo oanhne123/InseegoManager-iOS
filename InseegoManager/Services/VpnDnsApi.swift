@@ -416,6 +416,25 @@ final class VpnDnsApi {
         if !resp.ok { throw VpnDnsApiError.serverError(resp.error ?? "wifi_unblock_failed") }
     }
 
+    // MARK: - Cloud MQTT Service ON/OFF (LAN only)
+
+    func getCloudServiceStatus(ip: String, token: String) async throws -> CloudServiceStatus {
+        let resp: CloudServiceStatus = try await send(
+            ip: ip, token: token, method: "GET", path: "/api/cloud/status", timeout: 6
+        )
+        if !resp.ok { throw VpnDnsApiError.serverError("cloud_status_failed") }
+        return resp
+    }
+
+    func setCloudServiceEnabled(ip: String, token: String, enabled: Bool) async throws -> CloudServiceStatus {
+        let resp: CloudServiceStatus = try await send(
+            ip: ip, token: token, method: "POST", path: "/api/cloud/set",
+            query: [("enabled", enabled ? "1" : "0")], timeout: 10
+        )
+        if !resp.ok { throw VpnDnsApiError.serverError("cloud_set_failed") }
+        return resp
+    }
+
     static func formatUptime(_ seconds: Int) -> String {
         guard seconds >= 0 else { return "—" }
         let d = seconds / 86400
@@ -473,4 +492,11 @@ struct WifiClientsResponse: Decodable, Sendable {
     let count: Int?
     let clients: [WifiClientItem]?
     let blocked: [WifiBlockedItem]?
+}
+
+struct CloudServiceStatus: Decodable, Sendable {
+    let ok: Bool
+    let enabled: Bool
+    let running: Bool
+    let msg: String?
 }

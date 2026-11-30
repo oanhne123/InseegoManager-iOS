@@ -4,6 +4,9 @@ struct DashboardView: View {
     @EnvironmentObject private var appVM: AppViewModel
     @State private var confirmRestart = false
     @State private var confirmShutdown = false
+    @State private var cloudEnabled: Bool?
+    @State private var cloudRunning: Bool = false
+    @State private var isTogglingCloud = false
 
     private struct MenuItem: Identifiable {
         let id = UUID()
@@ -34,6 +37,7 @@ struct DashboardView: View {
                 headerCard
                 telemetryGrid
                 quickPowerCard
+                cloudToggleCard
                 menuSection
             }
             .padding()
@@ -61,6 +65,10 @@ struct DashboardView: View {
         }
         .refreshable {
             await appVM.refreshDashboard()
+            await loadCloudStatus()
+        }
+        .task {
+            await loadCloudStatus()
         }
         .task(id: appVM.isLiveEnabled) {
             guard appVM.isLiveEnabled else { return }
@@ -224,6 +232,70 @@ struct DashboardView: View {
             }
             .buttonStyle(.bordered)
             .tint(.red)
+        }
+    }
+
+    private var cloudToggleCard: some View {
+        HStack(spacing: 12) {
+            Image(systemName: (cloudEnabled == true && cloudRunning) ? "icloud.fill" : "icloud.slash.fill")
+                .font(.title3)
+                .foregroundStyle((cloudEnabled == true && cloudRunning) ? .blue : .gray)
+                .frame(width: 40, height: 40)
+                .background(((cloudEnabled == true && cloudRunning) ? Color.blue : Color.gray).opacity(0.12))
+                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Kết nối Cloud từ xa (EMQX)")
+                    .font(.subheadline.weight(.semibold))
+                if let cloudEnabled {
+                    Text(cloudEnabled && cloudRunning ? "Đang bật • Sẵn sàng nhận lệnh từ xa" : "Đã tắt hoàn toàn • 0 ping, 0 tốn pin")
+                        .font(.caption)
+                        .foregroundStyle(cloudEnabled && cloudRunning ? .green : .secondary)
+                } else {
+                    Text("Đang kiểm tra trạng thái trên M2000...")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Spacer(minLength: 6)
+
+            if isTogglingCloud {
+                ProgressView()
+            } else {
+                Toggle("", isOn: Binding(
+                    get: { cloudEnabled ?? false },
+                    set: { newVal in
+                        Task { await toggleCloud(newVal) }
+                    }
+                ))
+                .labelsHidden()
+                .disabled(cloudEnabled == nil || isTogglingCloud)
+            }
+        }
+        .padding(14)
+        .background(Color(.systemBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private func loadCloudStatus() async {
+        guard let ip = appVM.session?.ip else { return }
+        if let st = try? await VpnDnsApi.shared.getCloudServiceStatus(ip: ip, token: KeychainStore.vpnDnsApiToken) {
+            cloudEnabled = st.enabled
+            cloudRunning = st.running
+        }
+    }
+
+    private func toggleCloud(_ enabled: Bool) async {
+        guard let ip = appVM.session?.ip else { return }
+        isTogglingCloud = true
+        defer { isTogglingCloud = false }
+        do {
+            let st = try await VpnDnsApi.shared.setCloudServiceEnabled(ip: ip, token: KeychainStore.vpnDnsApiToken, enabled: enabled)
+            cloudEnabled = st.enabled
+            cloudRunning = st.running
+        } catch {
+            appVM.handleError(error)
         }
     }
 
