@@ -893,7 +893,7 @@ struct RemoteVpnDnsView: View {
                         }
                     }
 
-                    ForEach(DnsPreset.presets) { preset in
+                    ForEach(DnsPresetItem.builtIn) { preset in
                         Button {
                             if preset.isDefault {
                                 vm.sendCommand("dns_default")
@@ -903,7 +903,7 @@ struct RemoteVpnDnsView: View {
                         } label: {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(preset.title)
+                                    Text(preset.name)
                                         .font(.subheadline.weight(.medium))
                                         .foregroundStyle(.primary)
                                     Text(preset.subtitle)
