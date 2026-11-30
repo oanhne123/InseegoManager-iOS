@@ -12,8 +12,33 @@ struct WifiView: View {
     @State private var deepSleepLoaded = false
     @State private var isSavingSleep = false
 
+    @State private var clients: [WifiClientItem] = []
+    @State private var blocked: [WifiBlockedItem] = []
+    @State private var isLoadingClients = false
+    @State private var actionNotice: String?
+    @State private var pendingBlockClient: WifiClientItem?
+
     var body: some View {
         Form {
+            if let notice = actionNotice {
+                Section {
+                    HStack {
+                        Label(notice, systemImage: "checkmark.circle.fill")
+                            .font(.footnote)
+                            .foregroundStyle(.green)
+                        Spacer()
+                        Button { actionNotice = nil } label: {
+                            Image(systemName: "xmark")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+
+            connectedClientsSection
+            blockedClientsSection
+
             Section("Cấu hình Wi-Fi chính") {
                 TextField("Tên Wi-Fi (SSID)", text: $ssid)
                     .autocorrectionDisabled()
@@ -59,10 +84,143 @@ struct WifiView: View {
         }
         .navigationTitle("Cài đặt Wi-Fi")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    Task { await load() }
+                } label: {
+                    if isLoading || isLoadingClients {
+                        ProgressView()
+                    } else {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                }
+            }
+        }
+        .refreshable {
+            await load()
+        }
+        .confirmationDialog(
+            "Chặn thiết bị \"\(pendingBlockClient?.displayName ?? "")\"?",
+            isPresented: Binding(
+                get: { pendingBlockClient != nil },
+                set: { if !$0 { pendingBlockClient = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Chặn & Ngắt kết nối ngay", role: .destructive) {
+                if let target = pendingBlockClient {
+                    pendingBlockClient = nil
+                    Task { await blockClient(target) }
+                }
+            }
+            Button("Hủy", role: .cancel) {
+                pendingBlockClient = nil
+            }
+        } message: {
+            Text("Thiết bị sẽ bị ngắt Wi-Fi ngay và không thể kết nối lại cho đến khi bạn bấm Bỏ chặn.")
+        }
         .task {
             await load()
         }
     }
+
+    // MARK: - Connected & Blocked Sections
+
+    private var connectedClientsSection: some View {
+        Section {
+            if isLoadingClients && clients.isEmpty {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text("Đang quét thiết bị kết nối Wi-Fi...")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            } else if clients.isEmpty {
+                Text("Hiện chưa có thiết bị nào đang kết nối Wi-Fi.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(clients) { item in
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(alignment: .top) {
+                            Image(systemName: "laptopcomputer.and.iphone")
+                                .foregroundStyle(.indigo)
+                                .padding(.top, 2)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.displayName)
+                                    .font(.subheadline.weight(.semibold))
+                                Text(item.detailLine)
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                        }
+
+                        HStack(spacing: 10) {
+                            Button {
+                                Task { await kickClient(item) }
+                            } label: {
+                                Label("Kích", systemImage: "eject.fill")
+                                    .font(.caption.weight(.semibold))
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(.orange)
+
+                            Button(role: .destructive) {
+                                pendingBlockClient = item
+                            } label: {
+                                Label("Chặn", systemImage: "hand.raised.fill")
+                                    .font(.caption.weight(.semibold))
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(.red)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+        } header: {
+            Text("Thiết bị đang kết nối Wi-Fi (\(clients.count))")
+        } footer: {
+            Text("• Kích: đá thiết bị ra khỏi Wi-Fi ngay lập tức (không chặn, vẫn có thể tự kết nối lại).\n• Chặn: đá ra và khóa MAC không cho kết nối lại.")
+        }
+    }
+
+    private var blockedClientsSection: some View {
+        Section {
+            if blocked.isEmpty {
+                Text("Chưa có thiết bị nào bị chặn.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(blocked) { item in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.displayName)
+                                .font(.subheadline.weight(.medium))
+                            Text(item.mac.uppercased())
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("Bỏ chặn") {
+                            Task { await unblockClient(item) }
+                        }
+                        .font(.caption.weight(.semibold))
+                        .buttonStyle(.bordered)
+                        .tint(.green)
+                    }
+                }
+            }
+        } header: {
+            Text("Danh sách đã chặn (\(blocked.count))")
+        }
+    }
+
+    // MARK: - Actions
 
     private func load() async {
         guard let session = appVM.session else { return }
@@ -79,6 +237,54 @@ struct WifiView: View {
         if let rawSleep = try? await NvtlApi.shared.getDeepSleep(session: session) {
             deepSleep = DeepSleepOption(rawValue: rawSleep.trimmingCharacters(in: .whitespacesAndNewlines)) ?? .min30
             deepSleepLoaded = true
+        }
+
+        await refreshClients()
+    }
+
+    private func refreshClients() async {
+        guard let ip = appVM.session?.ip else { return }
+        isLoadingClients = true
+        defer { isLoadingClients = false }
+        if let resp = try? await VpnDnsApi.shared.getWifiClients(ip: ip, token: KeychainStore.vpnDnsApiToken) {
+            clients = resp.clients ?? []
+            blocked = resp.blocked ?? []
+        }
+    }
+
+    private func kickClient(_ item: WifiClientItem) async {
+        guard let ip = appVM.session?.ip else { return }
+        do {
+            try await VpnDnsApi.shared.kickWifiClient(ip: ip, token: KeychainStore.vpnDnsApiToken, mac: item.mac)
+            actionNotice = "Đã kích \(item.displayName) (\(item.mac.uppercased())) ra khỏi Wi-Fi."
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            await refreshClients()
+        } catch {
+            appVM.handleError(error)
+        }
+    }
+
+    private func blockClient(_ item: WifiClientItem) async {
+        guard let ip = appVM.session?.ip else { return }
+        do {
+            try await VpnDnsApi.shared.blockWifiClient(ip: ip, token: KeychainStore.vpnDnsApiToken, mac: item.mac, name: item.displayName)
+            actionNotice = "Đã chặn \(item.displayName) (\(item.mac.uppercased()))."
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            await refreshClients()
+        } catch {
+            appVM.handleError(error)
+        }
+    }
+
+    private func unblockClient(_ item: WifiBlockedItem) async {
+        guard let ip = appVM.session?.ip else { return }
+        do {
+            try await VpnDnsApi.shared.unblockWifiClient(ip: ip, token: KeychainStore.vpnDnsApiToken, mac: item.mac)
+            actionNotice = "Đã bỏ chặn \(item.displayName) (\(item.mac.uppercased()))."
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            await refreshClients()
+        } catch {
+            appVM.handleError(error)
         }
     }
 

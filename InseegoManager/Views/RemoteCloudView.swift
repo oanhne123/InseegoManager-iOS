@@ -25,6 +25,9 @@ struct CloudM2000Status: Decodable, Sendable {
     let wifi_ssid: String?
     let wifi_enabled: Int?
     let deep_sleep_min: Int?
+    let wifi_clients_count: Int?
+    let wifi_clients: [WifiClientItem]?
+    let wifi_blocked: [WifiBlockedItem]?
     let tech: String?
     let band: String?
     let lte_band: String?
@@ -589,10 +592,11 @@ struct RemoteCloudView: View {
     }
 
     private var wifiMenuSubtitle: String {
-        guard let st = vm.status else { return "Bật/tắt Wi-Fi & chế độ ngủ Wi-Fi từ xa" }
+        guard let st = vm.status else { return "Thiết bị kết nối, Kích/Chặn, Bật/tắt & Ngủ Wi-Fi" }
         let ssid = st.wifi_ssid?.isEmpty == false ? st.wifi_ssid! : "Wi-Fi"
         let state = (st.wifi_enabled ?? 1) > 0 ? "Đang bật" : "Đang tắt"
-        return "\(ssid) (\(state)) • Ngủ: \(st.deepSleepLabel)"
+        let cnt = st.wifi_clients_count ?? (st.wifi_clients?.count ?? 0)
+        return "\(ssid) (\(state)) • \(cnt) máy kết nối • Ngủ: \(st.deepSleepLabel)"
     }
 
     private var vpnDnsMenuSubtitle: String {
@@ -740,6 +744,7 @@ struct RemoteWifiView: View {
 
     @State private var selectedSleepMin: Int = 30
     @State private var confirmDisableWifi = false
+    @State private var pendingBlockClient: WifiClientItem?
     @State private var syncedInitial = false
 
     private let sleepOptions: [(min: Int, label: String)] = [
@@ -763,6 +768,88 @@ struct RemoteWifiView: View {
 
             if let st = vm.status {
                 let wifiOn = (st.wifi_enabled ?? 1) > 0
+                let clients = st.wifi_clients ?? []
+                let blocked = st.wifi_blocked ?? []
+
+                Section {
+                    if clients.isEmpty {
+                        Text("Hiện chưa có thiết bị nào đang kết nối Wi-Fi.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(clients) { item in
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack(alignment: .top) {
+                                    Image(systemName: "laptopcomputer.and.iphone")
+                                        .foregroundStyle(.indigo)
+                                        .padding(.top, 2)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(item.displayName)
+                                            .font(.subheadline.weight(.semibold))
+                                        Text(item.detailLine)
+                                            .font(.caption2.monospaced())
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                }
+
+                                HStack(spacing: 10) {
+                                    Button {
+                                        vm.sendCommand("wifi_kick", arg1: item.mac)
+                                    } label: {
+                                        Label("Kích", systemImage: "eject.fill")
+                                            .font(.caption.weight(.semibold))
+                                            .frame(maxWidth: .infinity)
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .tint(.orange)
+
+                                    Button(role: .destructive) {
+                                        pendingBlockClient = item
+                                    } label: {
+                                        Label("Chặn", systemImage: "hand.raised.fill")
+                                            .font(.caption.weight(.semibold))
+                                            .frame(maxWidth: .infinity)
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .tint(.red)
+                                }
+                            }
+                            .padding(.vertical, 4)
+                        }
+                    }
+                } header: {
+                    Text("Thiết bị đang kết nối Wi-Fi (\(clients.count))")
+                } footer: {
+                    Text("• Kích: đá thiết bị ra khỏi Wi-Fi ngay (không chặn).\n• Chặn: đá ra và khóa MAC không cho kết nối lại.")
+                }
+
+                Section("Danh sách đã chặn (\(blocked.count))") {
+                    if blocked.isEmpty {
+                        Text("Chưa có thiết bị nào bị chặn.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(blocked) { item in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.displayName)
+                                        .font(.subheadline.weight(.medium))
+                                    Text(item.mac.uppercased())
+                                        .font(.caption2.monospaced())
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Button("Bỏ chặn") {
+                                    vm.sendCommand("wifi_unblock", arg1: item.mac)
+                                }
+                                .font(.caption.weight(.semibold))
+                                .buttonStyle(.bordered)
+                                .tint(.green)
+                            }
+                        }
+                    }
+                }
 
                 Section("Trạng thái Wi-Fi hiện tại") {
                     HStack {
@@ -837,6 +924,26 @@ struct RemoteWifiView: View {
                 vm.sendCommand("wifi_toggle", arg1: "0")
             }
             Button("Hủy", role: .cancel) {}
+        }
+        .confirmationDialog(
+            "Chặn thiết bị \"\(pendingBlockClient?.displayName ?? "")\" từ xa?",
+            isPresented: Binding(
+                get: { pendingBlockClient != nil },
+                set: { if !$0 { pendingBlockClient = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Chặn & Ngắt kết nối ngay", role: .destructive) {
+                if let target = pendingBlockClient {
+                    pendingBlockClient = nil
+                    vm.sendCommand("wifi_block", arg1: target.mac, arg2: target.displayName)
+                }
+            }
+            Button("Hủy", role: .cancel) {
+                pendingBlockClient = nil
+            }
+        } message: {
+            Text("Thiết bị sẽ bị ngắt Wi-Fi ngay và không thể kết nối lại cho đến khi bạn bấm Bỏ chặn.")
         }
         .onAppear {
             syncFromStatus()

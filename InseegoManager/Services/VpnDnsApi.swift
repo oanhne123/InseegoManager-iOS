@@ -380,6 +380,42 @@ final class VpnDnsApi {
         }
     }
 
+    // MARK: - Wi-Fi Clients (List / Kick / Block / Unblock)
+
+    func getWifiClients(ip: String, token: String) async throws -> WifiClientsResponse {
+        let resp: WifiClientsResponse = try await send(
+            ip: ip, token: token, method: "GET", path: "/api/wifi/clients", timeout: 8
+        )
+        if !resp.ok {
+            throw VpnDnsApiError.serverError("wifi_clients_failed")
+        }
+        return resp
+    }
+
+    func kickWifiClient(ip: String, token: String, mac: String) async throws {
+        let resp: VpnDnsActionResponse = try await send(
+            ip: ip, token: token, method: "POST", path: "/api/wifi/kick",
+            query: [("mac", mac)], timeout: 8
+        )
+        if !resp.ok { throw VpnDnsApiError.serverError(resp.error ?? "wifi_kick_failed") }
+    }
+
+    func blockWifiClient(ip: String, token: String, mac: String, name: String) async throws {
+        let resp: VpnDnsActionResponse = try await send(
+            ip: ip, token: token, method: "POST", path: "/api/wifi/block",
+            query: [("mac", mac), ("name", name)], timeout: 8
+        )
+        if !resp.ok { throw VpnDnsApiError.serverError(resp.error ?? "wifi_block_failed") }
+    }
+
+    func unblockWifiClient(ip: String, token: String, mac: String) async throws {
+        let resp: VpnDnsActionResponse = try await send(
+            ip: ip, token: token, method: "POST", path: "/api/wifi/unblock",
+            query: [("mac", mac)], timeout: 8
+        )
+        if !resp.ok { throw VpnDnsApiError.serverError(resp.error ?? "wifi_unblock_failed") }
+    }
+
     static func formatUptime(_ seconds: Int) -> String {
         guard seconds >= 0 else { return "—" }
         let d = seconds / 86400
@@ -393,4 +429,48 @@ final class VpnDnsApi {
             return "\(m)p \(seconds % 60)s"
         }
     }
+}
+
+struct WifiClientItem: Decodable, Identifiable, Hashable, Sendable {
+    let mac: String
+    let ip: String?
+    let name: String?
+    let iface: String?
+    let signal: Int?
+    let connected_sec: Int?
+
+    var id: String { mac }
+
+    var displayName: String {
+        let n = (name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return n.isEmpty ? "Thiết bị Wi-Fi" : n
+    }
+
+    var detailLine: String {
+        var parts: [String] = []
+        if let ip, !ip.isEmpty { parts.append(ip) }
+        parts.append(mac.uppercased())
+        if let sig = signal, sig < 0 { parts.append("\(sig) dBm") }
+        if let sec = connected_sec, sec > 0 { parts.append(VpnDnsApi.formatUptime(sec)) }
+        return parts.joined(separator: " • ")
+    }
+}
+
+struct WifiBlockedItem: Decodable, Identifiable, Hashable, Sendable {
+    let mac: String
+    let name: String?
+
+    var id: String { mac }
+
+    var displayName: String {
+        let n = (name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return n.isEmpty ? "Thiết bị đã chặn" : n
+    }
+}
+
+struct WifiClientsResponse: Decodable, Sendable {
+    let ok: Bool
+    let count: Int?
+    let clients: [WifiClientItem]?
+    let blocked: [WifiBlockedItem]?
 }
