@@ -1,4 +1,7 @@
 import SwiftUI
+import UIKit
+
+// MARK: - Models
 
 struct CloudM2000Status: Decodable, Sendable {
     let ok: Bool?
@@ -12,6 +15,16 @@ struct CloudM2000Status: Decodable, Sendable {
     let batt_full_mah: Int?
     let batt_temp_x10: Int?
     let dev_temp_raw: Int?
+    let bh_enabled: Int?
+    let bh_min: Int?
+    let bh_max: Int?
+    let bh_duration: Int?
+    let bh_manual_stop: Int?
+    let bh_suspended: Int?
+    let bh_elapsed: Int?
+    let wifi_ssid: String?
+    let wifi_enabled: Int?
+    let deep_sleep_min: Int?
     let tech: String?
     let band: String?
     let lte_band: String?
@@ -50,6 +63,13 @@ struct CloudM2000Status: Decodable, Sendable {
         return Double(raw) / 10.0
     }
 
+    var techDisplay: String {
+        let t = (tech ?? "").uppercased()
+        if t.contains("5G") || t.contains("NR") { return "5G NR" }
+        if t.contains("LTE") || t.contains("4G") { return "4G LTE" }
+        return t.isEmpty ? "—" : t
+    }
+
     var bandDisplay: String {
         let b = (band ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let lb = (lte_band ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -57,9 +77,26 @@ struct CloudM2000Status: Decodable, Sendable {
             return "n\(b) + B\(lb)"
         }
         if !b.isEmpty {
-            return (tech ?? "").uppercased().contains("5G") ? "n\(b)" : "B\(b)"
+            return (tech ?? "").uppercased().contains("5G") || (tech ?? "").uppercased().contains("NR") ? "n\(b)" : "B\(b)"
         }
         return "—"
+    }
+
+    var isCharging: Bool {
+        (batt_online ?? 0) > 0 && (batt_cap ?? 0) < 100 && (bh_manual_stop ?? 0) == 0 && (bh_suspended ?? 0) == 0
+    }
+
+    var deepSleepLabel: String {
+        switch deep_sleep_min ?? -1 {
+        case 0: return "Không bao giờ (Luôn bật)"
+        case 5: return "Sau 5 phút"
+        case 10: return "Sau 10 phút"
+        case 15: return "Sau 15 phút"
+        case 30: return "Sau 30 phút"
+        case 60: return "Sau 60 phút"
+        case let m where m > 0: return "Sau \(m) phút"
+        default: return "—"
+        }
     }
 }
 
@@ -69,6 +106,8 @@ private struct CloudCmdResp: Decodable {
     let ok: Bool?
     let msg: String?
 }
+
+// MARK: - ViewModel
 
 @MainActor
 final class RemoteCloudViewModel: ObservableObject {
@@ -84,6 +123,7 @@ final class RemoteCloudViewModel: ObservableObject {
     @Published var rebootEvents: [ParsedRebootEvent] = []
     @Published var rawRebootLog: String = ""
     @Published var isLoadingLog = false
+    @Published var isRefreshing = false
 
     private let client = SimpleMqttClient()
     private let prefix = "m2000"
@@ -94,6 +134,8 @@ final class RemoteCloudViewModel: ObservableObject {
                 self?.connectionState = st
                 if st == .connected {
                     self?.sendCommand("refresh")
+                } else {
+                    self?.isRefreshing = false
                 }
             }
         }
@@ -102,6 +144,10 @@ final class RemoteCloudViewModel: ObservableObject {
                 self?.handleIncoming(topic: topic, data: data)
             }
         }
+    }
+
+    deinit {
+        client.disconnect()
     }
 
     var isConnected: Bool { connectionState == .connected }
@@ -114,6 +160,7 @@ final class RemoteCloudViewModel: ObservableObject {
         KeychainStore.mqttPass = password
 
         lastBanner = nil
+        isRefreshing = true
         client.connect(
             host: KeychainStore.mqttHost,
             port: p,
@@ -128,31 +175,39 @@ final class RemoteCloudViewModel: ObservableObject {
     }
 
     func disconnect() {
+        isRefreshing = false
         client.disconnect()
     }
 
-    func sendCommand(_ action: String, arg1: String = "", arg2: String = "") {
+    func sendCommand(_ action: String, arg1: String = "", arg2: String = "", arg3: String = "") {
         guard isConnected else { return }
         let cid = "\(Int.random(in: 1000...9999))"
-        var payload = "\(cid)|\(action)"
-        if !arg1.isEmpty || !arg2.isEmpty {
-            payload += "|\(arg1)"
-            if !arg2.isEmpty {
-                payload += "|\(arg2)"
-            }
+        var parts = [cid, action]
+        if !arg3.isEmpty {
+            parts.append(contentsOf: [arg1, arg2, arg3])
+        } else if !arg2.isEmpty {
+            parts.append(contentsOf: [arg1, arg2])
+        } else if !arg1.isEmpty {
+            parts.append(arg1)
         }
+        let payload = parts.joined(separator: "|")
+
         if action == "rebootlog" {
             isLoadingLog = true
+        } else if action == "refresh" {
+            isRefreshing = true
         }
         client.publish(topic: "\(prefix)/cmd", message: payload)
     }
 
     private func handleIncoming(topic: String, data: Data) {
         if topic == "\(prefix)/status" {
+            isRefreshing = false
             if let decoded = try? JSONDecoder().decode(CloudM2000Status.self, from: data) {
                 status = decoded
             }
         } else if topic == "\(prefix)/resp" {
+            isRefreshing = false
             if let resp = try? JSONDecoder().decode(CloudCmdResp.self, from: data) {
                 if resp.action == "ip", let ip = resp.msg, !ip.isEmpty {
                     externalIp = ip
@@ -173,42 +228,39 @@ final class RemoteCloudViewModel: ObservableObject {
     }
 }
 
+// MARK: - Main Remote Dashboard (LAN-like UI)
+
 struct RemoteCloudView: View {
     @StateObject private var vm = RemoteCloudViewModel()
-    @State private var showBrokerConfig = false
-    @State private var showRebootLogSheet = false
     @State private var confirmReboot = false
     @State private var confirmShutdown = false
 
     var body: some View {
-        Form {
-            connectionSection
+        ScrollView {
+            VStack(spacing: 16) {
+                headerCard
 
-            if let banner = vm.lastBanner {
-                Section {
-                    Label(banner, systemImage: "checkmark.circle.fill")
-                        .font(.footnote)
-                        .foregroundStyle(.green)
+                if case .failed(let err) = vm.connectionState {
+                    statusBanner(text: err, icon: "exclamationmark.triangle.fill", color: .red)
+                } else if let banner = vm.lastBanner {
+                    statusBanner(text: banner, icon: "checkmark.circle.fill", color: .green, dismissable: true)
+                }
+
+                telemetryGrid
+                quickPowerCard
+                menuSection
+
+                if let ts = vm.status?.ts, !ts.isEmpty {
+                    Text("Cập nhật lúc: \(ts) • Tiết kiệm pin (chỉ gửi khi mở app)")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.top, 4)
                 }
             }
-
-            if let st = vm.status {
-                overviewSection(st)
-                dnsRemoteSection(st)
-                vpnRemoteSection(st)
-                protectionRemoteSection(st)
-                powerRemoteSection
-            } else if vm.isConnected {
-                Section {
-                    HStack(spacing: 10) {
-                        ProgressView()
-                        Text("Đang đợi M2000 gửi dữ liệu từ xa...")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
+            .padding()
         }
+        .background(Color(.systemGroupedBackground))
         .navigationTitle("Điều khiển từ xa")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -220,12 +272,20 @@ struct RemoteCloudView: View {
                         vm.saveAndConnect()
                     }
                 } label: {
-                    Image(systemName: "arrow.clockwise")
+                    if vm.isRefreshing {
+                        ProgressView()
+                    } else {
+                        Image(systemName: "arrow.clockwise")
+                    }
                 }
             }
         }
-        .sheet(isPresented: $showRebootLogSheet) {
-            remoteRebootLogSheet
+        .refreshable {
+            if vm.isConnected {
+                vm.sendCommand("refresh")
+            } else {
+                vm.saveAndConnect()
+            }
         }
         .confirmationDialog("Khởi động lại M2000 từ xa?", isPresented: $confirmReboot, titleVisibility: .visible) {
             Button("Khởi động lại ngay", role: .destructive) {
@@ -240,43 +300,856 @@ struct RemoteCloudView: View {
             Button("Hủy", role: .cancel) {}
         }
         .onAppear {
-            vm.saveAndConnect()
-        }
-        .onDisappear {
-            vm.disconnect()
+            if !vm.isConnected {
+                vm.saveAndConnect()
+            }
         }
     }
 
-    // MARK: - Sections
+    // MARK: - Header Card (matches DashboardView)
 
-    private var connectionSection: some View {
-        Section {
-            HStack {
-                Circle()
-                    .fill(statusDotColor)
-                    .frame(width: 10, height: 10)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(statusTitle)
-                        .font(.subheadline.weight(.semibold))
-                    Text("\(vm.host):\(vm.portText)")
-                        .font(.caption2)
+    private var headerCard: some View {
+        HStack(spacing: 14) {
+            Image("InseegoLogo")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 48, height: 48)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Inseego M2000 (Từ xa)")
+                    .font(.headline)
+                    .lineLimit(1)
+
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(statusDotColor)
+                        .frame(width: 8, height: 8)
+                    Text("\(statusSubtitle) • \(vm.status?.carrier?.isEmpty == false ? vm.status!.carrier! : "Đang đọc mạng")")
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
-                Spacer()
-                Button(showBrokerConfig ? "Ẩn" : "Cài đặt") {
-                    showBrokerConfig.toggle()
+
+                HStack(spacing: 5) {
+                    Image(systemName: "clock.arrow.circlepath")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.blue)
+                    Text("Uptime: \(vm.status?.uptime_sec.map { VpnDnsApi.formatUptime($0) } ?? "—")")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
                 }
-                .font(.caption.weight(.medium))
             }
 
-            if case .failed(let msg) = vm.connectionState {
-                Text(msg)
+            Spacer(minLength: 6)
+
+            if let cap = vm.status?.batt_cap, cap >= 0 {
+                let isCharging = vm.status?.isCharging == true
+                VStack(alignment: .trailing, spacing: 4) {
+                    Label("\(cap)%", systemImage: isCharging ? "battery.100.bolt" : "battery.75")
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background((cap <= 20 ? Color.red : Color.green).opacity(0.12))
+                        .foregroundStyle(cap <= 20 ? .red : .green)
+                        .clipShape(Capsule())
+
+                    if let est = vm.status?.batteryTelemetry?.shortEstimateLabel {
+                        Text(est)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .background(Color(.systemBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private func statusBanner(text: String, icon: String, color: Color, dismissable: Bool = false) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .foregroundStyle(color)
+            Text(text)
+                .font(.footnote)
+                .foregroundStyle(color)
+            Spacer()
+            if dismissable {
+                Button {
+                    vm.lastBanner = nil
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(12)
+        .background(color.opacity(0.1))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    // MARK: - 2x2 Telemetry Grid (matches DashboardView)
+
+    private var telemetryGrid: some View {
+        let st = vm.status
+        let rsrpDouble = st?.rsrp.map { Double($0) }
+        let crashes = st?.modem_crashes ?? 0
+        return LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+            metricBox(
+                title: "Công nghệ & Băng",
+                value: st?.techDisplay ?? "—",
+                sub: "Band: \(st?.bandDisplay ?? "—")",
+                icon: "cellularbars",
+                tint: .blue
+            )
+            metricBox(
+                title: "Sóng (RSRP / SNR)",
+                value: st?.rsrp.map { "\($0) dBm" } ?? "—",
+                sub: "SNR: \(st?.snr.map { "\($0) dB" } ?? "—") • \(SignalSampler.describeRsrpQuality(rsrpDouble))",
+                icon: "waveform.path.ecg",
+                tint: .green
+            )
+            metricBox(
+                title: "Nhiệt độ",
+                value: st?.deviceTempC.map { String(format: "%.1f°C", $0) } ?? "—",
+                sub: "Pin: \(st?.batteryTempC.map { String(format: "%.1f°C", $0) } ?? "—")",
+                icon: "thermometer.medium",
+                tint: .orange
+            )
+            metricBox(
+                title: "Chống Reboot",
+                value: crashes == 0 ? "An toàn (0)" : "Đã cứu \(crashes) lần",
+                sub: "Modem: \(st?.modem_level ?? "—")",
+                icon: "checkmark.shield.fill",
+                tint: crashes == 0 ? .mint : .orange
+            )
+        }
+    }
+
+    private func metricBox(title: String, value: String, sub: String, icon: String, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Image(systemName: icon)
+                    .foregroundStyle(tint)
+                Text(title)
                     .font(.caption)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Text(value)
+                .font(.headline)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Text(sub)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(Color(.systemBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    // MARK: - Quick Power Card (matches DashboardView)
+
+    private var quickPowerCard: some View {
+        HStack(spacing: 12) {
+            Button {
+                confirmReboot = true
+            } label: {
+                Label("Khởi động lại", systemImage: "arrow.triangle.2.circlepath")
+                    .font(.subheadline.weight(.medium))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+            }
+            .buttonStyle(.bordered)
+            .tint(.orange)
+            .disabled(!vm.isConnected)
+
+            Button {
+                confirmShutdown = true
+            } label: {
+                Label("Tắt nguồn", systemImage: "power")
+                    .font(.subheadline.weight(.medium))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+            }
+            .buttonStyle(.bordered)
+            .tint(.red)
+            .disabled(!vm.isConnected)
+        }
+    }
+
+    // MARK: - Menu Cards (matches DashboardView)
+
+    private var menuSection: some View {
+        VStack(spacing: 12) {
+            NavigationLink {
+                RemoteBatteryView(vm: vm)
+            } label: {
+                menuCard(
+                    title: "Pin & Chế độ nguồn",
+                    subtitle: batteryMenuSubtitle,
+                    icon: "battery.75",
+                    color: .orange
+                )
+            }
+            .buttonStyle(.plain)
+
+            NavigationLink {
+                RemoteWifiView(vm: vm)
+            } label: {
+                menuCard(
+                    title: "Cài đặt Wi-Fi",
+                    subtitle: wifiMenuSubtitle,
+                    icon: "wifi",
+                    color: .indigo
+                )
+            }
+            .buttonStyle(.plain)
+
+            NavigationLink {
+                RemoteVpnDnsView(vm: vm)
+            } label: {
+                menuCard(
+                    title: "Cấu hình VPN & DNS",
+                    subtitle: vpnDnsMenuSubtitle,
+                    icon: "shield.lefthalf.filled",
+                    color: .cyan
+                )
+            }
+            .buttonStyle(.plain)
+
+            NavigationLink {
+                RemoteRebootLogView(vm: vm)
+            } label: {
+                menuCard(
+                    title: "Nhật ký chống Reboot",
+                    subtitle: "Xem lịch sử crash 5G, tự hồi sóng & dịch Tiếng Việt",
+                    icon: "checkmark.shield.fill",
+                    color: .mint
+                )
+            }
+            .buttonStyle(.plain)
+
+            NavigationLink {
+                RemoteBrokerSettingsView(vm: vm)
+            } label: {
+                menuCard(
+                    title: "Cài đặt EMQX Cloud",
+                    subtitle: "\(vm.host):\(vm.portText)",
+                    icon: "icloud.fill",
+                    color: .blue
+                )
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func menuCard(title: String, subtitle: String, icon: String, color: Color) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: icon)
+                .font(.title3)
+                .foregroundStyle(color)
+                .frame(width: 42, height: 42)
+                .background(color.opacity(0.12))
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
             }
 
-            if showBrokerConfig {
+            Spacer()
+
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.tertiary)
+        }
+        .padding(14)
+        .background(Color(.systemBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private var batteryMenuSubtitle: String {
+        guard let st = vm.status else { return "Battery Health, Ngắt sạc thủ công, Ngưỡng sạc" }
+        let bh = (st.bh_enabled ?? 0) > 0 ? "Bảo vệ Pin: Bật (\(st.bh_min ?? 70)-\(st.bh_max ?? 80)%)" : "Bảo vệ Pin: Tắt"
+        let ms = (st.bh_manual_stop ?? 0) > 0 ? " • Đang ngắt sạc" : ""
+        return bh + ms
+    }
+
+    private var wifiMenuSubtitle: String {
+        guard let st = vm.status else { return "Bật/tắt Wi-Fi & chế độ ngủ Wi-Fi từ xa" }
+        let ssid = st.wifi_ssid?.isEmpty == false ? st.wifi_ssid! : "Wi-Fi"
+        let state = (st.wifi_enabled ?? 1) > 0 ? "Đang bật" : "Đang tắt"
+        return "\(ssid) (\(state)) • Ngủ: \(st.deepSleepLabel)"
+    }
+
+    private var vpnDnsMenuSubtitle: String {
+        guard let st = vm.status else { return "Đổi DNS chặn quảng cáo & bật/tắt OpenVPN từ xa" }
+        let dns = st.dns_custom?.isEmpty == false ? "DNS: \(st.dns_custom!)" : "DNS mặc định"
+        let vpn = (st.vpn_status ?? "off").hasPrefix("up:") ? "VPN: Đang bật" : "VPN: Tắt"
+        return "\(dns) • \(vpn)"
+    }
+
+    private var statusDotColor: Color {
+        switch vm.connectionState {
+        case .connected: return .green
+        case .connecting: return .orange
+        case .disconnected: return .gray
+        case .failed: return .red
+        }
+    }
+
+    private var statusSubtitle: String {
+        switch vm.connectionState {
+        case .connected: return "Cloud Online"
+        case .connecting: return "Đang kết nối..."
+        case .disconnected: return "Chưa kết nối"
+        case .failed: return "Lỗi kết nối"
+        }
+    }
+}
+
+// MARK: - Subview 1: Remote Battery & Power Modes
+
+struct RemoteBatteryView: View {
+    @ObservedObject var vm: RemoteCloudViewModel
+
+    @State private var minPercent = 70
+    @State private var maxPercent = 80
+    @State private var durationHours = 16
+    @State private var syncedInitial = false
+
+    var body: some View {
+        List {
+            if let banner = vm.lastBanner {
+                Section {
+                    Label(banner, systemImage: "checkmark.circle.fill")
+                        .font(.footnote)
+                        .foregroundStyle(.green)
+                }
+            }
+
+            if let st = vm.status {
+                let bhEnabled = (st.bh_enabled ?? 0) > 0
+                let manualStop = (st.bh_manual_stop ?? 0) > 0
+                let suspended = (st.bh_suspended ?? 0) > 0
+                let online = (st.batt_online ?? 0) > 0
+
+                Section("Trạng thái Pin hiện tại") {
+                    row("Mức pin", st.batt_cap.map { "\($0)%" } ?? "—")
+                    if let bt = st.batteryTelemetry {
+                        row("Thời gian ước tính", bt.fullEstimateLabel)
+                        row("Điện áp / Dòng / Công suất", bt.electricalSummary)
+                    }
+                    row("Nhiệt độ Pin", st.batteryTempC.map { String(format: "%.1f°C", $0) } ?? "—")
+                    row("Nguồn ngoài (USB/Sạc)", online ? "Đang cắm nguồn" : "Dùng pin")
+                    row("Bảo vệ Pin (Battery Health)", bhEnabled ? "Đang bật" : "Đang tắt")
+                    row("Ngắt sạc thủ công", manualStop ? "Đang ngắt sạc" : "Không")
+                    row("Trạng thái ngõ sạc", suspended ? "Đang tạm dừng nạp" : "Cho phép nạp")
+                    row("Thời gian đã cắm", formatDuration(st.bh_elapsed ?? 0))
+                }
+
+                Section("Điều khiển nhanh từ xa") {
+                    Button(manualStop ? "Tiếp tục sạc pin" : "Ngắt sạc thủ công (Dùng nguồn trực tiếp)") {
+                        vm.sendCommand("batt_manual", arg1: manualStop ? "0" : "1")
+                    }
+                    Button(bhEnabled ? "Tắt chế độ bảo vệ Pin" : "Bật chế độ bảo vệ Pin") {
+                        vm.sendCommand("batt_health", arg1: bhEnabled ? "0" : "1")
+                    }
+                    Button("Kích hoạt bảo vệ Pin ngay (~30 giây)") {
+                        vm.sendCommand("batt_activate")
+                    }
+                    Button("Đặt lại bộ đếm thời gian cắm sạc") {
+                        vm.sendCommand("batt_reset_timer")
+                    }
+                }
+
+                Section("Ngưỡng bảo vệ Pin") {
+                    Stepper("Sạc lại khi dưới (Min): \(minPercent)%", value: $minPercent, in: 20...95, step: 5)
+                    Stepper("Dừng sạc ở mức (Max): \(maxPercent)%", value: $maxPercent, in: 30...100, step: 5)
+                    Stepper("Chờ trước khi kích hoạt: \(durationHours) giờ", value: $durationHours, in: 1...72)
+                    Button("Lưu ngưỡng bảo vệ Pin") {
+                        let safeMin = min(minPercent, maxPercent - 5)
+                        vm.sendCommand("batt_cap", arg1: "\(safeMin)", arg2: "\(maxPercent)", arg3: "\(durationHours)")
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+            } else {
+                Section {
+                    Text("Đang đợi dữ liệu pin từ M2000...")
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .navigationTitle("Pin & Chế độ nguồn")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { vm.sendCommand("refresh") } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+            }
+        }
+        .onAppear {
+            syncFromStatus()
+        }
+        .onChange(of: vm.status?.ts) { _ in
+            if !syncedInitial { syncFromStatus() }
+        }
+    }
+
+    private func syncFromStatus() {
+        guard let st = vm.status else { return }
+        if let mn = st.bh_min, mn >= 20 { minPercent = mn }
+        if let mx = st.bh_max, mx >= 30 { maxPercent = mx }
+        if let dur = st.bh_duration, dur >= 3600 { durationHours = max(1, dur / 3600) }
+        syncedInitial = true
+    }
+
+    private func row(_ title: String, _ value: String) -> some View {
+        HStack {
+            Text(title).foregroundStyle(.secondary)
+            Spacer()
+            Text(value).multilineTextAlignment(.trailing)
+        }
+    }
+
+    private func formatDuration(_ sec: Int) -> String {
+        let h = sec / 3600
+        let m = (sec % 3600) / 60
+        return "\(h) giờ \(m) phút"
+    }
+}
+
+// MARK: - Subview 2: Remote Wi-Fi Settings
+
+struct RemoteWifiView: View {
+    @ObservedObject var vm: RemoteCloudViewModel
+
+    @State private var selectedSleepMin: Int = 30
+    @State private var confirmDisableWifi = false
+    @State private var syncedInitial = false
+
+    private let sleepOptions: [(min: Int, label: String)] = [
+        (5, "Sau 5 phút"),
+        (10, "Sau 10 phút"),
+        (15, "Sau 15 phút"),
+        (30, "Sau 30 phút"),
+        (60, "Sau 60 phút"),
+        (0, "Không bao giờ (Luôn bật)")
+    ]
+
+    var body: some View {
+        Form {
+            if let banner = vm.lastBanner {
+                Section {
+                    Label(banner, systemImage: "checkmark.circle.fill")
+                        .font(.footnote)
+                        .foregroundStyle(.green)
+                }
+            }
+
+            if let st = vm.status {
+                let wifiOn = (st.wifi_enabled ?? 1) > 0
+
+                Section("Trạng thái Wi-Fi hiện tại") {
+                    HStack {
+                        Text("Tên Wi-Fi (SSID)").foregroundStyle(.secondary)
+                        Spacer()
+                        Text(st.wifi_ssid?.isEmpty == false ? st.wifi_ssid! : "—")
+                            .fontWeight(.semibold)
+                    }
+                    HStack {
+                        Text("Phát sóng Wi-Fi").foregroundStyle(.secondary)
+                        Spacer()
+                        Text(wifiOn ? "Đang bật" : "Đang tắt")
+                            .fontWeight(.semibold)
+                            .foregroundStyle(wifiOn ? .green : .red)
+                    }
+                    HStack {
+                        Text("Chế độ ngủ hiện tại").foregroundStyle(.secondary)
+                        Spacer()
+                        Text(st.deepSleepLabel)
+                    }
+                }
+
+                Section {
+                    if wifiOn {
+                        Button("Tắt phát Wi-Fi từ xa", role: .destructive) {
+                            confirmDisableWifi = true
+                        }
+                    } else {
+                        Button("Bật lại phát Wi-Fi từ xa") {
+                            vm.sendCommand("wifi_toggle", arg1: "1")
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                } header: {
+                    Text("Bật / Tắt sóng Wi-Fi")
+                } footer: {
+                    Text("Khi tắt Wi-Fi, các máy kết nối Wi-Fi M2000 sẽ ngắt mạng, nhưng kết nối 5G & Cloud MQTT vẫn chạy bình thường nên bạn vẫn bật lại từ xa được.")
+                }
+
+                Section {
+                    Picker("Tự động ngủ (tắt Wi-Fi)", selection: $selectedSleepMin) {
+                        ForEach(sleepOptions, id: \.min) { opt in
+                            Text(opt.label).tag(opt.min)
+                        }
+                    }
+
+                    Button {
+                        vm.sendCommand("wifi_sleep", arg1: "\(selectedSleepMin)")
+                    } label: {
+                        Text("Lưu chế độ ngủ Wi-Fi")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                } header: {
+                    Text("Chế độ ngủ Wi-Fi (Deep Sleep)")
+                } footer: {
+                    Text("Chọn thời gian không hoạt động trước khi M2000 tắt Wi-Fi để tiết kiệm pin. Chọn \"Không bao giờ\" nếu muốn phát Wi-Fi liên tục 24/7.")
+                }
+            }
+        }
+        .navigationTitle("Cài đặt Wi-Fi")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { vm.sendCommand("refresh") } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+            }
+        }
+        .confirmationDialog("Tắt phát sóng Wi-Fi trên M2000?", isPresented: $confirmDisableWifi, titleVisibility: .visible) {
+            Button("Tắt Wi-Fi ngay", role: .destructive) {
+                vm.sendCommand("wifi_toggle", arg1: "0")
+            }
+            Button("Hủy", role: .cancel) {}
+        }
+        .onAppear {
+            syncFromStatus()
+        }
+        .onChange(of: vm.status?.ts) { _ in
+            if !syncedInitial { syncFromStatus() }
+        }
+    }
+
+    private func syncFromStatus() {
+        guard let st = vm.status, let m = st.deep_sleep_min else { return }
+        if sleepOptions.contains(where: { $0.min == m }) {
+            selectedSleepMin = m
+        }
+        syncedInitial = true
+    }
+}
+
+// MARK: - Subview 3: Remote VPN & DNS
+
+struct RemoteVpnDnsView: View {
+    @ObservedObject var vm: RemoteCloudViewModel
+
+    @State private var customPrimary = ""
+    @State private var customSecondary = ""
+
+    var body: some View {
+        Form {
+            if let banner = vm.lastBanner {
+                Section {
+                    Label(banner, systemImage: "checkmark.circle.fill")
+                        .font(.footnote)
+                        .foregroundStyle(.green)
+                }
+            }
+
+            if let st = vm.status {
+                Section("DNS chặn quảng cáo / tùy chỉnh") {
+                    HStack {
+                        Text("DNS đang dùng").foregroundStyle(.secondary)
+                        Spacer()
+                        Text(st.dns_custom?.isEmpty == false ? st.dns_custom! : "Mặc định nhà mạng")
+                            .font(.footnote.monospaced())
+                            .multilineTextAlignment(.trailing)
+                    }
+                    if let active = st.dns_active, !active.isEmpty {
+                        HStack {
+                            Text("DNS hệ thống").foregroundStyle(.secondary)
+                            Spacer()
+                            Text(active)
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.trailing)
+                        }
+                    }
+
+                    ForEach(DnsPreset.presets) { preset in
+                        Button {
+                            if preset.isDefault {
+                                vm.sendCommand("dns_default")
+                            } else {
+                                vm.sendCommand("dns_set", arg1: preset.primary, arg2: preset.secondary)
+                            }
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(preset.title)
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(.primary)
+                                    Text(preset.subtitle)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Image(systemName: "paperplane.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(.blue)
+                            }
+                        }
+                    }
+                }
+
+                Section("Nhập DNS tùy chỉnh") {
+                    TextField("DNS Chính (vd: 94.140.14.14)", text: $customPrimary)
+                        .keyboardType(.numbersAndPunctuation)
+                        .autocorrectionDisabled()
+                    TextField("DNS Phụ (vd: 94.140.15.15)", text: $customSecondary)
+                        .keyboardType(.numbersAndPunctuation)
+                        .autocorrectionDisabled()
+                    Button("Áp dụng DNS tùy chỉnh") {
+                        let p1 = customPrimary.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let p2 = customSecondary.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !p1.isEmpty else { return }
+                        vm.sendCommand("dns_set", arg1: p1, arg2: p2)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(customPrimary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+
+                Section("OpenVPN & IP công cộng") {
+                    HStack {
+                        Text("Trạng thái VPN").foregroundStyle(.secondary)
+                        Spacer()
+                        Text(vpnDisplay(st.vpn_status ?? "off"))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle((st.vpn_status ?? "").hasPrefix("up:") ? .green : .secondary)
+                    }
+
+                    if !vm.externalIp.isEmpty {
+                        HStack {
+                            Text("IP công cộng").foregroundStyle(.secondary)
+                            Spacer()
+                            Text(vm.externalIp)
+                                .font(.footnote.monospaced().weight(.semibold))
+                        }
+                    }
+
+                    HStack(spacing: 12) {
+                        Button("Kiểm tra IP") {
+                            vm.sendCommand("ip")
+                        }
+                        .buttonStyle(.bordered)
+
+                        if (st.vpn_status ?? "off") != "off" {
+                            Button("Ngắt VPN", role: .destructive) {
+                                vm.sendCommand("vpn_stop")
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                    }
+
+                    if let profiles = st.profiles, !profiles.isEmpty {
+                        ForEach(profiles, id: \.self) { prof in
+                            Button {
+                                vm.sendCommand("vpn_connect", arg1: prof)
+                            } label: {
+                                HStack {
+                                    Image(systemName: "lock.shield.fill")
+                                        .foregroundStyle(.cyan)
+                                    Text(prof)
+                                        .foregroundStyle(.primary)
+                                    Spacer()
+                                    Text("Kết nối")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.blue)
+                                }
+                            }
+                        }
+                    }
+
+                    Button {
+                        vm.sendCommand("vpn_vpngate", arg1: "ANY")
+                    } label: {
+                        Label("Kết nối nhanh VPNGate miễn phí (ANY)", systemImage: "globe.asia.australia.fill")
+                    }
+                }
+            }
+        }
+        .navigationTitle("VPN & DNS từ xa")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { vm.sendCommand("refresh") } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+            }
+        }
+    }
+
+    private func vpnDisplay(_ raw: String) -> String {
+        if raw.hasPrefix("up:") {
+            let parts = raw.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+            let name = parts.count > 1 && !parts[1].isEmpty ? parts[1] : "OpenVPN"
+            return "Đang bật (\(name))"
+        }
+        if raw.hasPrefix("connecting") { return "Đang kết nối..." }
+        if raw.hasPrefix("error:") { return "Lỗi: \(raw.dropFirst(6))" }
+        return "Đã tắt"
+    }
+}
+
+// MARK: - Subview 4: Remote Anti-Reboot Log
+
+struct RemoteRebootLogView: View {
+    @ObservedObject var vm: RemoteCloudViewModel
+
+    @State private var tab = 0
+    @State private var confirmClear = false
+    @State private var copiedToast = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Picker("Chế độ xem", selection: $tab) {
+                Text("Tóm tắt Tiếng Việt").tag(0)
+                Text("Log gốc (Raw)").tag(1)
+            }
+            .pickerStyle(.segmented)
+            .padding()
+
+            if vm.isLoadingLog {
+                Spacer()
+                ProgressView("Đang tải nhật ký từ M2000 qua Cloud...")
+                Spacer()
+            } else if tab == 0 {
+                List {
+                    if let st = vm.status {
+                        Section("Trạng thái bảo vệ chống Reboot") {
+                            HStack {
+                                Image(systemName: "checkmark.shield.fill")
+                                    .foregroundStyle(.mint)
+                                Text(st.logger_status ?? "Đang chạy")
+                                    .font(.caption)
+                            }
+                            HStack {
+                                Text("Modem SSR / Crash").foregroundStyle(.secondary)
+                                Spacer()
+                                Text("\(st.modem_level ?? "—") • \(st.modem_crashes ?? 0) lần")
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                        }
+                    }
+
+                    Section("Sự kiện đã ghi nhận (\(vm.rebootEvents.count))") {
+                        if vm.rebootEvents.isEmpty {
+                            Text("Chưa có sự cố hoặc lần tự hồi nào trong nhật ký.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            ForEach(vm.rebootEvents) { ev in
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: ev.icon)
+                                            .foregroundStyle(ev.color)
+                                        Text(ev.title)
+                                            .font(.subheadline.weight(.semibold))
+                                        Spacer()
+                                        Text(ev.timeVn)
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Text(ev.causeVi)
+                                        .font(.footnote)
+                                    if !ev.metrics.isEmpty {
+                                        Text(ev.metrics)
+                                            .font(.caption2.monospaced())
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                .padding(.vertical, 4)
+                            }
+                        }
+                    }
+                }
+            } else {
+                ScrollView {
+                    Text(vm.rawRebootLog.isEmpty ? "(Trống)" : vm.rawRebootLog)
+                        .font(.caption2.monospaced())
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
+                        .padding()
+                }
+            }
+        }
+        .navigationTitle("Nhật ký chống Reboot")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    UIPasteboard.general.string = vm.rawRebootLog
+                    copiedToast = true
+                } label: {
+                    Image(systemName: copiedToast ? "checkmark" : "doc.on.doc")
+                }
+                .disabled(vm.rawRebootLog.isEmpty)
+
+                Button(role: .destructive) {
+                    confirmClear = true
+                } label: {
+                    Image(systemName: "trash")
+                }
+
+                Button {
+                    vm.sendCommand("rebootlog")
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+            }
+        }
+        .confirmationDialog("Xóa sạch nhật ký chống Reboot trên M2000?", isPresented: $confirmClear, titleVisibility: .visible) {
+            Button("Xóa sạch ngay", role: .destructive) {
+                vm.sendCommand("rebootlog_clear")
+                vm.rawRebootLog = ""
+                vm.rebootEvents = []
+            }
+            Button("Hủy", role: .cancel) {}
+        }
+        .onAppear {
+            if vm.rawRebootLog.isEmpty && !vm.isLoadingLog {
+                vm.sendCommand("rebootlog")
+            }
+        }
+    }
+}
+
+// MARK: - Subview 5: EMQX Cloud Settings
+
+struct RemoteBrokerSettingsView: View {
+    @ObservedObject var vm: RemoteCloudViewModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        Form {
+            Section("Thông tin EMQX Cloud (TLS 8883)") {
                 TextField("EMQX Host", text: $vm.host)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -288,226 +1161,22 @@ struct RemoteCloudView: View {
                 SecureField("Password", text: $vm.password)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                Button("Lưu & Kết nối lại") {
+            }
+
+            Section {
+                Button {
                     vm.saveAndConnect()
-                    showBrokerConfig = false
+                    dismiss()
+                } label: {
+                    Text("Lưu & Kết nối lại")
+                        .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
-            }
-        } header: {
-            Text("Kết nối Cloud MQTT (Không cần Wi-Fi M2000)")
-        }
-    }
-
-    private func overviewSection(_ st: CloudM2000Status) -> some View {
-        Section("Trạng thái M2000 trực tiếp") {
-            kvRow("Cập nhật lúc", st.ts ?? "—")
-            kvRow("Uptime", st.uptime_sec.map { VpnDnsApi.formatUptime($0) } ?? "—")
-            if let bt = st.batteryTelemetry {
-                kvRow("Pin", "\(bt.capacity)% • \(bt.shortEstimateLabel)")
-                kvRow("Nguồn / Dòng", "\(bt.isOnline ? "Đang cắm nguồn" : "Dùng pin") • \(bt.electricalSummary)")
-            }
-            kvRow("Mạng & Băng tần", "\(st.carrier ?? "—") • \(st.tech ?? "—") (\(st.bandDisplay))")
-            kvRow("Tín hiệu", "\(st.bars ?? 0)/5 vạch • RSRP \(st.rsrp ?? 0) dBm • SNR \(st.snr ?? 0) dB")
-            if let dt = st.deviceTempC {
-                let btStr = st.batteryTempC.map { String(format: "%.1f°C", $0) } ?? "—"
-                kvRow("Nhiệt độ", String(format: "Thiết bị %.1f°C • Pin %@", dt, btStr))
+            } footer: {
+                Text("M2000 đã tắt gửi định kỳ 60 giây để tiết kiệm pin tối đa. M2000 chỉ gửi dữ liệu khi bạn mở màn hình Điều khiển từ xa hoặc bấm Làm mới.")
             }
         }
-    }
-
-    private func dnsRemoteSection(_ st: CloudM2000Status) -> some View {
-        Section("Đổi DNS từ xa") {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("DNS đang dùng")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Text((st.dns_custom?.isEmpty == false ? st.dns_custom : st.dns_active) ?? "Mặc định")
-                    .font(.caption.monospaced())
-            }
-            ForEach(DnsPresetItem.builtIn) { preset in
-                let active = preset.isDefault
-                    ? (st.dns_custom ?? "").isEmpty
-                    : (st.dns_custom ?? "").contains(preset.primary)
-                Button {
-                    if preset.isDefault {
-                        vm.sendCommand("dns_default")
-                    } else {
-                        vm.sendCommand("dns_set", arg1: preset.primary, arg2: preset.secondary)
-                    }
-                } label: {
-                    HStack {
-                        Text(preset.name)
-                            .font(.subheadline)
-                            .foregroundStyle(.primary)
-                        Spacer()
-                        if active {
-                            Image(systemName: "checkmark.circle.fill")
-                                .foregroundStyle(.green)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private func vpnRemoteSection(_ st: CloudM2000Status) -> some View {
-        let raw = st.vpn_status ?? "off"
-        let isUpOrConn = raw.hasPrefix("up:") || raw.hasPrefix("connecting")
-        return Section("Điều khiển VPN từ xa") {
-            kvRow("Trạng thái VPN", raw == "off" ? "Đã tắt" : raw)
-
-            HStack {
-                Button {
-                    vm.sendCommand("ip")
-                } label: {
-                    Label(vm.externalIp.isEmpty ? "Kiểm tra IP" : "IP: \(vm.externalIp)", systemImage: "globe")
-                        .font(.footnote)
-                }
-                .buttonStyle(.bordered)
-
-                Spacer()
-
-                if isUpOrConn {
-                    Button("Ngắt VPN", role: .destructive) {
-                        vm.sendCommand("vpn_stop")
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.red)
-                }
-            }
-
-            ForEach((st.profiles ?? []).sorted(), id: \.self) { prof in
-                HStack {
-                    Text(prof)
-                        .font(.subheadline)
-                    Spacer()
-                    Button("Kết nối") {
-                        vm.sendCommand("vpn_connect", arg1: prof)
-                    }
-                    .buttonStyle(.bordered)
-                    .font(.caption.weight(.semibold))
-                }
-            }
-
-            Button {
-                vm.sendCommand("vpn_vpngate", arg1: "ANY")
-            } label: {
-                Label("Kết nối VPNGate nhanh nhất (ANY)", systemImage: "bolt.fill")
-                    .font(.footnote.weight(.medium))
-            }
-        }
-    }
-
-    private func protectionRemoteSection(_ st: CloudM2000Status) -> some View {
-        Section("Chống Reboot & Nhật ký từ xa") {
-            kvRow("Chế độ SSR Modem", st.modem_level ?? "—")
-            kvRow("Modem / Wi-Fi crash", "\(st.modem_crashes ?? 0) / \(st.wlan_crashes ?? 0)")
-            Button {
-                vm.sendCommand("rebootlog")
-                showRebootLogSheet = true
-            } label: {
-                Label("Đọc Nhật ký chống Reboot (Tiếng Việt)", systemImage: "doc.text.magnifyingglass")
-                    .font(.subheadline.weight(.medium))
-            }
-        }
-    }
-
-    private var powerRemoteSection: some View {
-        Section("Nguồn thiết bị từ xa") {
-            Button("Khởi động lại M2000") {
-                confirmReboot = true
-            }
-            .foregroundStyle(.orange)
-
-            Button("Tắt nguồn M2000", role: .destructive) {
-                confirmShutdown = true
-            }
-        }
-    }
-
-    private var remoteRebootLogSheet: some View {
-        NavigationStack {
-            List {
-                if vm.isLoadingLog {
-                    HStack(spacing: 10) {
-                        ProgressView()
-                        Text("Đang tải nhật ký từ M2000 qua EMQX Cloud...")
-                            .font(.footnote)
-                    }
-                } else if vm.rebootEvents.isEmpty {
-                    Text("Chưa có sự kiện nào trong nhật ký.")
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(vm.rebootEvents) { ev in
-                        VStack(alignment: .leading, spacing: 5) {
-                            HStack(spacing: 8) {
-                                Image(systemName: ev.icon)
-                                    .foregroundStyle(ev.color)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(ev.title)
-                                        .font(.subheadline.weight(.semibold))
-                                    Text(ev.timeVn)
-                                        .font(.caption.weight(.medium))
-                                        .foregroundStyle(.blue)
-                                }
-                            }
-                            Text(ev.causeVi)
-                                .font(.footnote)
-                            if !ev.metrics.isEmpty {
-                                Text(ev.metrics)
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        .padding(.vertical, 3)
-                    }
-                }
-            }
-            .navigationTitle("Nhật ký từ xa")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("Đóng") { showRebootLogSheet = false }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        vm.sendCommand("rebootlog")
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                    }
-                }
-            }
-        }
-    }
-
-    private func kvRow(_ k: String, _ v: String) -> some View {
-        HStack {
-            Text(k)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            Spacer()
-            Text(v)
-                .font(.subheadline)
-                .multilineTextAlignment(.trailing)
-        }
-    }
-
-    private var statusDotColor: Color {
-        switch vm.connectionState {
-        case .connected: return .green
-        case .connecting: return .orange
-        case .failed: return .red
-        case .disconnected: return .gray
-        }
-    }
-
-    private var statusTitle: String {
-        switch vm.connectionState {
-        case .connected: return "Đã kết nối EMQX Cloud (Singapore)"
-        case .connecting: return "Đang kết nối EMQX Cloud..."
-        case .failed: return "Kết nối thất bại"
-        case .disconnected: return "Đã ngắt kết nối"
-        }
+        .navigationTitle("Cài đặt EMQX Cloud")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
