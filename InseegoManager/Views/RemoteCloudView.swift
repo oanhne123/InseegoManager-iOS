@@ -22,6 +22,9 @@ struct CloudM2000Status: Decodable, Sendable {
     let bh_manual_stop: Int?
     let bh_suspended: Int?
     let bh_elapsed: Int?
+    let bypass80_enabled: Int?
+    let bypass80_active: Int?
+    let bypass80_usb_ma: Int?
     let wifi_ssid: String?
     let wifi_enabled: Int?
     let deep_sleep_min: Int?
@@ -609,7 +612,13 @@ struct RemoteCloudView: View {
     }
 
     private var batteryMenuSubtitle: String {
-        guard let st = vm.status else { return "Battery Health, Ngắt sạc thủ công, Ngưỡng sạc" }
+        guard let st = vm.status else { return "USB Bypass 80%, Battery Health, Ngắt sạc thủ công" }
+        if (st.bypass80_active ?? 0) > 0 {
+            return "USB Bypass 80%: Đang chạy nguồn ngoài (0 mA)"
+        }
+        if (st.bypass80_enabled ?? 0) > 0 {
+            return "USB Bypass 80%: Đang bật (Tụt ≤ 70% tự sạc lại)"
+        }
         let bh = (st.bh_enabled ?? 0) > 0 ? "Bảo vệ Pin: Bật (\(st.bh_min ?? 70)-\(st.bh_max ?? 80)%)" : "Bảo vệ Pin: Tắt"
         let ms = (st.bh_manual_stop ?? 0) > 0 ? " • Đang ngắt sạc" : ""
         return bh + ms
@@ -683,6 +692,48 @@ struct RemoteBatteryView: View {
                 let manualStop = (st.bh_manual_stop ?? 0) > 0
                 let suspended = (st.bh_suspended ?? 0) > 0
                 let online = (st.batt_online ?? 0) > 0
+                let bpEnabled = (st.bypass80_enabled ?? 0) > 0
+                let bpActive = (st.bypass80_active ?? 0) > 0
+
+                Section {
+                    HStack(spacing: 12) {
+                        Image(systemName: bpActive ? "bolt.shield.fill" : "bolt.horizontal.circle.fill")
+                            .font(.title3)
+                            .foregroundStyle(bpEnabled ? .green : .secondary)
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Duy trì 80% pin (Dùng nguồn ngoài)")
+                                .font(.subheadline.weight(.semibold))
+                            if bpActive {
+                                Text("Đang chạy nguồn ngoài • Pin 0 mA • USB \(st.bypass80_usb_ma ?? 0) mA")
+                                    .font(.caption)
+                                    .foregroundStyle(.green)
+                            } else if bpEnabled {
+                                Text(online ? "Đang bật • Sẽ giữ ở 80% khi đạt ngưỡng" : "Đang bật • Chờ cắm nguồn ngoài")
+                                    .font(.caption)
+                                    .foregroundStyle(.orange)
+                            } else {
+                                Text("Đang tắt • Sạc pin bình thường")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+
+                        Spacer()
+
+                        Toggle("", isOn: Binding(
+                            get: { bpEnabled },
+                            set: { newVal in
+                                vm.sendCommand("bypass80", arg1: newVal ? "1" : "0")
+                            }
+                        ))
+                        .labelsHidden()
+                    }
+                } header: {
+                    Text("USB Bypass 80% (Tách biệt với Bảo vệ Pin)")
+                } footer: {
+                    Text("Sạc đến 80% sẽ ngắt dòng sạc vào pin (0 mA) để máy chạy trực tiếp bằng nguồn ngoài. Nếu pin tụt xuống ≤ 70% sẽ tự động sạc lại lên 80%.")
+                }
 
                 Section("Trạng thái Pin hiện tại") {
                     row("Mức pin", st.batt_cap.map { "\($0)%" } ?? "—")

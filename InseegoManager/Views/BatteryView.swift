@@ -4,6 +4,8 @@ struct BatteryView: View {
     @EnvironmentObject private var appVM: AppViewModel
 
     @State private var info: BatteryHealthInfo?
+    @State private var bypass80: Bypass80Status?
+    @State private var isTogglingBypass = false
     @State private var isRouter24: Bool?
     @State private var minPercent = 70
     @State private var maxPercent = 80
@@ -12,6 +14,8 @@ struct BatteryView: View {
 
     var body: some View {
         List {
+            bypass80Section
+
             if let info {
                 Section("Trạng thái Pin hiện tại") {
                     row("Mức pin", info.capacity.map { "\($0)%" } ?? "—")
@@ -91,6 +95,71 @@ struct BatteryView: View {
         }
     }
 
+    private var bypass80Section: some View {
+        Section {
+            HStack(spacing: 12) {
+                Image(systemName: (bypass80?.active == true) ? "bolt.shield.fill" : "bolt.horizontal.circle.fill")
+                    .font(.title3)
+                    .foregroundStyle((bypass80?.enabled == true) ? .green : .secondary)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Duy trì 80% pin (Dùng nguồn ngoài)")
+                        .font(.subheadline.weight(.semibold))
+                    if let bp = bypass80 {
+                        if bp.active {
+                            Text("Đang chạy nguồn ngoài • Pin \(bp.batt_ma ?? 0) mA • USB \(bp.usb_ma ?? 0) mA")
+                                .font(.caption)
+                                .foregroundStyle(.green)
+                        } else if bp.enabled {
+                            Text((bp.usb_online ?? 0) > 0 ? "Đang bật • Sẽ giữ ở \(bp.hold_pct ?? 80)% khi đạt ngưỡng" : "Đang bật • Chờ cắm nguồn ngoài")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                        } else {
+                            Text("Đang tắt • Sạc pin bình thường")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    } else {
+                        Text("Đang kiểm tra trạng thái USB Bypass...")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                Spacer()
+
+                if isTogglingBypass {
+                    ProgressView()
+                } else {
+                    Toggle("", isOn: Binding(
+                        get: { bypass80?.enabled ?? false },
+                        set: { newVal in
+                            Task { await toggleBypass80(newVal) }
+                        }
+                    ))
+                    .labelsHidden()
+                    .disabled(bypass80 == nil || isTogglingBypass)
+                }
+            }
+        } header: {
+            Text("USB Bypass 80% (Tách biệt với Bảo vệ Pin)")
+        } footer: {
+            Text("Sạc đến 80% sẽ ngắt dòng sạc vào pin (0 mA) để máy chạy trực tiếp bằng nguồn ngoài. Nếu pin tụt xuống ≤ 70% sẽ tự động sạc lại lên 80%.")
+        }
+    }
+
+    private func toggleBypass80(_ enabled: Bool) async {
+        guard let ip = appVM.session?.ip else { return }
+        isTogglingBypass = true
+        defer { isTogglingBypass = false }
+        do {
+            bypass80 = try await VpnDnsApi.shared.setBypass80Enabled(ip: ip, token: KeychainStore.vpnDnsApiToken, enabled: enabled)
+            await appVM.refreshPingTelemetry(ip: ip)
+        } catch {
+            appVM.handleError(error)
+        }
+    }
+
     private func row(_ title: String, _ value: String) -> some View {
         HStack {
             Text(title).foregroundStyle(.secondary)
@@ -113,6 +182,7 @@ struct BatteryView: View {
             let b = try await NvtlApi.shared.getBatteryHealth(session: session)
             applyBatteryInfo(b)
             isRouter24 = try? await NvtlApi.shared.getBootMode(session: session)
+            bypass80 = try? await VpnDnsApi.shared.getBypass80Status(ip: session.ip, token: KeychainStore.vpnDnsApiToken)
             await appVM.refreshPingTelemetry(ip: session.ip)
         } catch {
             appVM.handleError(error)

@@ -461,6 +461,25 @@ final class VpnDnsApi {
         return resp
     }
 
+    // MARK: - USB Bypass 80% (Hardware CHG_DISABLE — Independent of Battery Health)
+
+    func getBypass80Status(ip: String, token: String) async throws -> Bypass80Status {
+        let resp: Bypass80Status = try await send(
+            ip: ip, token: token, method: "GET", path: "/api/bypass80/status", timeout: 6
+        )
+        if !resp.ok { throw VpnDnsApiError.serverError("bypass80_status_failed") }
+        return resp
+    }
+
+    func setBypass80Enabled(ip: String, token: String, enabled: Bool) async throws -> Bypass80Status {
+        let resp: Bypass80Status = try await send(
+            ip: ip, token: token, method: "POST", path: "/api/bypass80/set",
+            query: [("enabled", enabled ? "1" : "0")], timeout: 8
+        )
+        if !resp.ok { throw VpnDnsApiError.serverError("bypass80_set_failed") }
+        return resp
+    }
+
     static func formatUptime(_ seconds: Int) -> String {
         guard seconds >= 0 else { return "—" }
         let d = seconds / 86400
@@ -571,4 +590,17 @@ struct DataUsageFullResponse: Decodable, Sendable {
     var remainingBytes: Int64 {
         max(0, limitBytes - usedBytes)
     }
+}
+
+struct Bypass80Status: Decodable, Sendable {
+    let ok: Bool
+    let enabled: Bool
+    let active: Bool
+    let cap: Int?
+    let status: String?
+    let batt_ma: Int?
+    let usb_ma: Int?
+    let usb_online: Int?
+    let hold_pct: Int?
+    let resume_pct: Int?
 }
