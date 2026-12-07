@@ -70,6 +70,13 @@ struct DashboardView: View {
         }
         .task {
             await loadCloudStatus()
+            syncWidgetFromLan()
+        }
+        .onChange(of: appVM.signal?.rsrp) { _ in
+            syncWidgetFromLan()
+        }
+        .onChange(of: appVM.dataUsage?.todayBytes) { _ in
+            syncWidgetFromLan()
         }
         .task(id: appVM.isLiveEnabled) {
             guard appVM.isLiveEnabled else { return }
@@ -285,6 +292,41 @@ struct DashboardView: View {
             cloudEnabled = st.enabled
             cloudRunning = st.running
         }
+    }
+
+    private func syncWidgetFromLan() {
+        guard let ip = appVM.session?.ip else { return }
+        WidgetSnapshotStore.saveConfig(WidgetConnectionConfig(
+            routerIp: ip,
+            apiToken: KeychainStore.vpnDnsApiToken,
+            mqttHost: KeychainStore.mqttHost,
+            mqttPort: KeychainStore.mqttPort,
+            mqttUser: KeychainStore.mqttUser,
+            mqttPass: KeychainStore.mqttPass
+        ))
+        let sample = SignalSampler.buildSample(
+            lte: appVM.signal,
+            nr: appVM.nrInfo,
+            temp: appVM.tempInfo,
+            mode: .auto
+        )
+        let batt = appVM.batteryTelemetry?.capacity ?? appVM.signal?.battery ?? 0
+        let isCharging = appVM.batteryTelemetry?.isOnline == true && appVM.batteryTelemetry?.isFull == false
+        let note = appVM.batteryTelemetry?.shortEstimateLabel ?? (isCharging ? "Đang sạc" : "Dùng pin")
+        WidgetSnapshotStore.saveSnapshot(WidgetSnapshot(
+            tech: sample.activeTech,
+            band: sample.activeBand,
+            rsrp: sample.primaryRsrp.map { Int($0) },
+            batteryPct: batt,
+            isCharging: isCharging,
+            bypass80Active: false,
+            batteryNote: note,
+            deviceTempC: appVM.tempInfo?.device.tempC,
+            batteryTempC: appVM.tempInfo?.battery.tempC,
+            todayBytes: appVM.dataUsage?.todayBytes ?? 0,
+            source: "LAN",
+            updatedAt: Date()
+        ))
     }
 
     private func toggleCloud(_ enabled: Bool) async {

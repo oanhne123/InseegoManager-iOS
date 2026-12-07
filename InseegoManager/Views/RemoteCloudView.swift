@@ -7,6 +7,7 @@ struct CloudM2000Status: Decodable, Sendable {
     let ok: Bool?
     let ts: String?
     let uptime_sec: Int?
+    let today_bytes: Int64?
     let batt_cap: Int?
     let batt_status: String?
     let batt_online: Int?
@@ -132,6 +133,7 @@ final class RemoteCloudViewModel: ObservableObject {
     @Published var dataUsage: DataUsageFullResponse?
     @Published var isLoadingDataUsage = false
     @Published var isRefreshing = false
+    @Published var pendingActionKey: String?
 
     private let client = SimpleMqttClient()
     private let prefix = "m2000"
@@ -167,6 +169,15 @@ final class RemoteCloudViewModel: ObservableObject {
         KeychainStore.mqttUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
         KeychainStore.mqttPass = password
 
+        WidgetSnapshotStore.saveConfig(WidgetConnectionConfig(
+            routerIp: KeychainStore.lastIp,
+            apiToken: KeychainStore.vpnDnsApiToken,
+            mqttHost: KeychainStore.mqttHost,
+            mqttPort: Int(p),
+            mqttUser: KeychainStore.mqttUser,
+            mqttPass: KeychainStore.mqttPass
+        ))
+
         lastBanner = nil
         isRefreshing = true
         client.connect(
@@ -188,8 +199,14 @@ final class RemoteCloudViewModel: ObservableObject {
         client.disconnect()
     }
 
-    func sendCommand(_ action: String, arg1: String = "", arg2: String = "", arg3: String = "") {
+    func sendCommand(_ action: String, arg1: String = "", arg2: String = "", arg3: String = "", uiKey: String? = nil) {
         guard isConnected else { return }
+        if action != "refresh" {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        }
+        if let uiKey {
+            pendingActionKey = uiKey
+        }
         let cid = "\(Int.random(in: 1000...9999))"
         var parts = [cid, action]
         if !arg3.isEmpty {
@@ -214,11 +231,29 @@ final class RemoteCloudViewModel: ObservableObject {
     private func handleIncoming(topic: String, data: Data) {
         if topic == "\(prefix)/status" {
             isRefreshing = false
+            pendingActionKey = nil
             if let decoded = try? JSONDecoder().decode(CloudM2000Status.self, from: data) {
                 status = decoded
+                let bpActive = (decoded.bypass80_active ?? 0) > 0
+                let bNote = bpActive ? "Bypass 0mA" : (decoded.batteryTelemetry?.shortEstimateLabel ?? (decoded.isCharging ? "Đang sạc" : "Dùng pin"))
+                WidgetSnapshotStore.saveSnapshot(WidgetSnapshot(
+                    tech: decoded.techDisplay,
+                    band: decoded.bandDisplay,
+                    rsrp: decoded.rsrp,
+                    batteryPct: decoded.batt_cap ?? 0,
+                    isCharging: decoded.isCharging,
+                    bypass80Active: bpActive,
+                    batteryNote: bNote,
+                    deviceTempC: decoded.deviceTempC,
+                    batteryTempC: decoded.batteryTempC,
+                    todayBytes: decoded.today_bytes ?? dataUsage?.today_bytes ?? 0,
+                    source: "Cloud",
+                    updatedAt: Date()
+                ))
             }
         } else if topic == "\(prefix)/resp" {
             isRefreshing = false
+            pendingActionKey = nil
             if let resp = try? JSONDecoder().decode(CloudCmdResp.self, from: data) {
                 if resp.action == "ip", let ip = resp.msg, !ip.isEmpty {
                     externalIp = ip
@@ -877,26 +912,37 @@ struct RemoteWifiView: View {
                                     Spacer()
                                 }
 
+                                let kickKey = "kick_\(item.mac)"
+                                let blockKey = "block_\(item.mac)"
+                                let isRowBusy = (vm.pendingActionKey == kickKey || vm.pendingActionKey == blockKey)
                                 HStack(spacing: 10) {
                                     Button {
-                                        vm.sendCommand("wifi_kick", arg1: item.mac)
+                                        vm.sendCommand("wifi_kick", arg1: item.mac, uiKey: kickKey)
                                     } label: {
-                                        Label("Kích", systemImage: "eject.fill")
-                                            .font(.caption.weight(.semibold))
-                                            .frame(maxWidth: .infinity)
+                                        HStack(spacing: 5) {
+                                            if vm.pendingActionKey == kickKey { ProgressView().scaleEffect(0.8) }
+                                            Label(vm.pendingActionKey == kickKey ? "Đang kích..." : "Kích", systemImage: "eject.fill")
+                                        }
+                                        .font(.caption.weight(.semibold))
+                                        .frame(maxWidth: .infinity)
                                     }
                                     .buttonStyle(.bordered)
                                     .tint(.orange)
+                                    .disabled(isRowBusy)
 
                                     Button(role: .destructive) {
                                         pendingBlockClient = item
                                     } label: {
-                                        Label("Chặn", systemImage: "hand.raised.fill")
-                                            .font(.caption.weight(.semibold))
-                                            .frame(maxWidth: .infinity)
+                                        HStack(spacing: 5) {
+                                            if vm.pendingActionKey == blockKey { ProgressView().scaleEffect(0.8) }
+                                            Label(vm.pendingActionKey == blockKey ? "Đang chặn..." : "Chặn", systemImage: "hand.raised.fill")
+                                        }
+                                        .font(.caption.weight(.semibold))
+                                        .frame(maxWidth: .infinity)
                                     }
                                     .buttonStyle(.bordered)
                                     .tint(.red)
+                                    .disabled(isRowBusy)
                                 }
                             }
                             .padding(.vertical, 4)
@@ -1020,7 +1066,7 @@ struct RemoteWifiView: View {
             Button("Chặn & Ngắt kết nối ngay", role: .destructive) {
                 if let target = pendingBlockClient {
                     pendingBlockClient = nil
-                    vm.sendCommand("wifi_block", arg1: target.mac, arg2: target.displayName)
+                    vm.sendCommand("wifi_block", arg1: target.mac, arg2: target.displayName, uiKey: "block_\(target.mac)")
                 }
             }
             Button("Hủy", role: .cancel) {
@@ -1053,6 +1099,19 @@ struct RemoteVpnDnsView: View {
 
     @State private var customPrimary = ""
     @State private var customSecondary = ""
+    @State private var optimisticDnsId: String?
+
+    private func isPresetSelected(_ preset: DnsPresetItem, status st: CloudM2000Status) -> Bool {
+        if let opt = optimisticDnsId {
+            return opt == preset.id
+        }
+        let custom = (st.dns_custom ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let active = (st.dns_active ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if preset.isDefault {
+            return custom.isEmpty
+        }
+        return custom.contains(preset.primary) || active.contains(preset.primary)
+    }
 
     var body: some View {
         Form {
@@ -1085,28 +1144,41 @@ struct RemoteVpnDnsView: View {
                     }
 
                     ForEach(DnsPresetItem.builtIn) { preset in
+                        let isSelected = isPresetSelected(preset, status: st)
+                        let key = "dns_\(preset.id)"
+                        let isPending = (vm.pendingActionKey == key)
                         Button {
+                            optimisticDnsId = preset.id
                             if preset.isDefault {
-                                vm.sendCommand("dns_default")
+                                vm.sendCommand("dns_default", uiKey: key)
                             } else {
-                                vm.sendCommand("dns_set", arg1: preset.primary, arg2: preset.secondary)
+                                vm.sendCommand("dns_set", arg1: preset.primary, arg2: preset.secondary, uiKey: key)
                             }
                         } label: {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(preset.name)
-                                        .font(.subheadline.weight(.medium))
-                                        .foregroundStyle(.primary)
-                                    Text(preset.subtitle)
+                                        .font(.subheadline.weight(isSelected ? .semibold : .medium))
+                                        .foregroundStyle(isSelected ? .green : .primary)
+                                    Text(preset.isDefault ? preset.subtitle : "\(preset.primary) / \(preset.secondary)")
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }
                                 Spacer()
-                                Image(systemName: "paperplane.fill")
-                                    .font(.caption)
-                                    .foregroundStyle(.blue)
+                                if isPending {
+                                    ProgressView()
+                                } else if isSelected {
+                                    HStack(spacing: 4) {
+                                        Text("Đang dùng")
+                                            .font(.caption2.weight(.semibold))
+                                        Image(systemName: "checkmark.circle.fill")
+                                    }
+                                    .foregroundStyle(.green)
+                                }
                             }
+                            .padding(.vertical, 2)
                         }
+                        .listRowBackground(isSelected ? Color.green.opacity(0.08) : nil)
                     }
                 }
 
@@ -1188,6 +1260,9 @@ struct RemoteVpnDnsView: View {
         }
         .navigationTitle("VPN & DNS từ xa")
         .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: vm.status?.dns_custom) { _ in
+            optimisticDnsId = nil
+        }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { vm.sendCommand("refresh") } label: {

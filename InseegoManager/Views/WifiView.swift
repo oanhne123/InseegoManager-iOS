@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct WifiView: View {
     @EnvironmentObject private var appVM: AppViewModel
@@ -15,6 +16,8 @@ struct WifiView: View {
     @State private var clients: [WifiClientItem] = []
     @State private var blocked: [WifiBlockedItem] = []
     @State private var isLoadingClients = false
+    @State private var busyMac: String?
+    @State private var busyMacLabel: String = ""
     @State private var actionNotice: String?
     @State private var pendingBlockClient: WifiClientItem?
 
@@ -157,26 +160,37 @@ struct WifiView: View {
                             Spacer()
                         }
 
+                        let isRowBusy = (busyMac == item.mac)
                         HStack(spacing: 10) {
                             Button {
+                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                                 Task { await kickClient(item) }
                             } label: {
-                                Label("Kích", systemImage: "eject.fill")
-                                    .font(.caption.weight(.semibold))
-                                    .frame(maxWidth: .infinity)
+                                HStack(spacing: 5) {
+                                    if isRowBusy && busyMacLabel == "kick" { ProgressView().scaleEffect(0.8) }
+                                    Label(isRowBusy && busyMacLabel == "kick" ? "Đang kích..." : "Kích", systemImage: "eject.fill")
+                                }
+                                .font(.caption.weight(.semibold))
+                                .frame(maxWidth: .infinity)
                             }
                             .buttonStyle(.bordered)
                             .tint(.orange)
+                            .disabled(isRowBusy)
 
                             Button(role: .destructive) {
+                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                                 pendingBlockClient = item
                             } label: {
-                                Label("Chặn", systemImage: "hand.raised.fill")
-                                    .font(.caption.weight(.semibold))
-                                    .frame(maxWidth: .infinity)
+                                HStack(spacing: 5) {
+                                    if isRowBusy && busyMacLabel == "block" { ProgressView().scaleEffect(0.8) }
+                                    Label(isRowBusy && busyMacLabel == "block" ? "Đang chặn..." : "Chặn", systemImage: "hand.raised.fill")
+                                }
+                                .font(.caption.weight(.semibold))
+                                .frame(maxWidth: .infinity)
                             }
                             .buttonStyle(.bordered)
                             .tint(.red)
+                            .disabled(isRowBusy)
                         }
                     }
                     .padding(.vertical, 4)
@@ -254,10 +268,13 @@ struct WifiView: View {
 
     private func kickClient(_ item: WifiClientItem) async {
         guard let ip = appVM.session?.ip else { return }
+        busyMac = item.mac
+        busyMacLabel = "kick"
+        defer { busyMac = nil; busyMacLabel = "" }
         do {
             try await VpnDnsApi.shared.kickWifiClient(ip: ip, token: KeychainStore.vpnDnsApiToken, mac: item.mac)
-            actionNotice = "Đã kích \(item.displayName) (\(item.mac.uppercased())) ra khỏi Wi-Fi."
-            try? await Task.sleep(nanoseconds: 700_000_000)
+            clients.removeAll { $0.mac == item.mac }
+            actionNotice = "Đã kích \(item.displayName) (\(item.mac.uppercased())) ra khỏi Wi-Fi (tạm nghỉ 15s)."
             await refreshClients()
         } catch {
             appVM.handleError(error)
@@ -266,10 +283,13 @@ struct WifiView: View {
 
     private func blockClient(_ item: WifiClientItem) async {
         guard let ip = appVM.session?.ip else { return }
+        busyMac = item.mac
+        busyMacLabel = "block"
+        defer { busyMac = nil; busyMacLabel = "" }
         do {
             try await VpnDnsApi.shared.blockWifiClient(ip: ip, token: KeychainStore.vpnDnsApiToken, mac: item.mac, name: item.displayName)
+            clients.removeAll { $0.mac == item.mac }
             actionNotice = "Đã chặn \(item.displayName) (\(item.mac.uppercased()))."
-            try? await Task.sleep(nanoseconds: 700_000_000)
             await refreshClients()
         } catch {
             appVM.handleError(error)
@@ -278,10 +298,13 @@ struct WifiView: View {
 
     private func unblockClient(_ item: WifiBlockedItem) async {
         guard let ip = appVM.session?.ip else { return }
+        busyMac = item.mac
+        busyMacLabel = "unblock"
+        defer { busyMac = nil; busyMacLabel = "" }
         do {
             try await VpnDnsApi.shared.unblockWifiClient(ip: ip, token: KeychainStore.vpnDnsApiToken, mac: item.mac)
+            blocked.removeAll { $0.mac == item.mac }
             actionNotice = "Đã bỏ chặn \(item.displayName) (\(item.mac.uppercased()))."
-            try? await Task.sleep(nanoseconds: 500_000_000)
             await refreshClients()
         } catch {
             appVM.handleError(error)

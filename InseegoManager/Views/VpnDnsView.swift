@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct VpnDnsView: View {
     @EnvironmentObject private var appVM: AppViewModel
@@ -8,6 +9,8 @@ struct VpnDnsView: View {
 
     @State private var isLoading = false
     @State private var isBusyAction = false
+    @State private var pendingDnsId: String?
+    @State private var optimisticDnsId: String?
     @State private var apiOnline = false
     @State private var errorMessage: String?
     @State private var infoMessage: String?
@@ -160,25 +163,37 @@ struct VpnDnsView: View {
 
             ForEach(DnsPresetItem.builtIn) { preset in
                 let isSelected = isPresetActive(preset)
+                let isPending = (pendingDnsId == preset.id)
                 Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    optimisticDnsId = preset.id
+                    pendingDnsId = preset.id
                     Task { await applyDnsPreset(preset) }
                 } label: {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(preset.name)
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(.primary)
+                                .font(.subheadline.weight(isSelected ? .semibold : .medium))
+                                .foregroundStyle(isSelected ? .green : .primary)
                             Text(preset.isDefault ? preset.subtitle : "\(preset.primary) / \(preset.secondary)")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
-                        if isSelected {
-                            Image(systemName: "checkmark.circle.fill")
-                                .foregroundStyle(.green)
+                        if isPending {
+                            ProgressView()
+                        } else if isSelected {
+                            HStack(spacing: 4) {
+                                Text("Đang dùng")
+                                    .font(.caption2.weight(.semibold))
+                                Image(systemName: "checkmark.circle.fill")
+                            }
+                            .foregroundStyle(.green)
                         }
                     }
+                    .padding(.vertical, 2)
                 }
+                .listRowBackground(isSelected ? Color.green.opacity(0.08) : nil)
                 .disabled(isBusyAction)
             }
 
@@ -390,10 +405,15 @@ struct VpnDnsView: View {
     // MARK: - Helpers & Actions
 
     private func isPresetActive(_ preset: DnsPresetItem) -> Bool {
-        if preset.isDefault {
-            return dnsCustom.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if let opt = optimisticDnsId {
+            return opt == preset.id
         }
-        return dnsCustom.contains(preset.primary)
+        let custom = dnsCustom.trimmingCharacters(in: .whitespacesAndNewlines)
+        let active = dnsActive.trimmingCharacters(in: .whitespacesAndNewlines)
+        if preset.isDefault {
+            return custom.isEmpty
+        }
+        return custom.contains(preset.primary) || active.contains(preset.primary)
     }
 
     private func refreshStatus() async {
@@ -406,6 +426,7 @@ struct VpnDnsView: View {
             apiOnline = true
             dnsCustom = st.dns_custom ?? ""
             dnsActive = st.dns_active ?? ""
+            optimisticDnsId = nil
             vpnStatusRaw = st.vpn_status ?? "off"
             hasAuth = st.has_auth ?? false
             profiles = (st.profiles ?? []).sorted()
@@ -422,18 +443,24 @@ struct VpnDnsView: View {
         isBusyAction = true
         errorMessage = nil
         infoMessage = nil
-        defer { isBusyAction = false }
+        defer {
+            isBusyAction = false
+            pendingDnsId = nil
+        }
         let token = apiToken.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
             if preset.isDefault {
                 try await VpnDnsApi.shared.setDnsDefault(ip: routerIp, token: token)
+                dnsCustom = ""
                 infoMessage = "Đã khôi phục DNS mặc định của nhà mạng."
             } else {
                 try await VpnDnsApi.shared.setDnsCustom(ip: routerIp, token: token, primary: preset.primary, secondary: preset.secondary)
+                dnsCustom = "\(preset.primary) \(preset.secondary)"
                 infoMessage = "Đã chuyển DNS sang \(preset.name)."
             }
             await refreshStatus()
         } catch {
+            optimisticDnsId = nil
             errorMessage = error.localizedDescription
         }
     }

@@ -31,7 +31,7 @@ enum SignalSampler {
             primarySnr = nr?.snr.map(Double.init)
             primaryRsrq = nr?.rsrq.map(Double.init)
             tech = nrHasMetrics ? "5G NR" : "5G (Chưa có sóng)"
-            band = formatBand(nr?.activeBand, fallback: nr?.band)
+            band = formatBand(nr?.activeBand, fallback: nr?.band, prefixIfNumeric: "n")
             bars = nr?.bars
             pci = (nr?.pci.isEmpty == false) ? nr!.pci : "—"
 
@@ -40,7 +40,7 @@ enum SignalSampler {
             primarySnr = lte?.snr.map(Double.init)
             primaryRsrq = lte?.rsrq.map(Double.init)
             tech = (lte?.tech.isEmpty == false) ? lte!.tech : "4G LTE"
-            band = formatBand(lte?.band, fallback: nil, suffix: (lte?.ca == true) ? " (CA)" : nil)
+            band = formatBand(lte?.band, fallback: nil, prefixIfNumeric: "B", suffix: (lte?.ca == true) ? " (CA)" : nil)
             bars = lte?.bars
             pci = (lte?.cellId.isEmpty == false) ? lte!.cellId : "—"
 
@@ -50,8 +50,8 @@ enum SignalSampler {
                 primarySnr = (nr?.snr ?? lte?.snr).map(Double.init)
                 primaryRsrq = (nr?.rsrq ?? lte?.rsrq).map(Double.init)
                 tech = "5G NR"
-                let nrBand = formatBand(nr?.activeBand, fallback: nr?.band)
-                let lteBand = formatBand(lte?.band, fallback: nil)
+                let nrBand = formatBand(nr?.activeBand, fallback: nr?.band, prefixIfNumeric: "n")
+                let lteBand = formatBand(lte?.band, fallback: nil, prefixIfNumeric: "B")
                 band = (lteBand != "—" && nrBand != "—" && lteBand != nrBand) ? "\(nrBand) + \(lteBand)" : nrBand
                 bars = nr?.bars ?? lte?.bars
                 if let p = nr?.pci, !p.isEmpty {
@@ -66,7 +66,7 @@ enum SignalSampler {
                 primarySnr = lte?.snr.map(Double.init)
                 primaryRsrq = lte?.rsrq.map(Double.init)
                 tech = (lte?.tech.isEmpty == false) ? lte!.tech : "4G LTE"
-                band = formatBand(lte?.band, fallback: nil, suffix: (lte?.ca == true) ? " (CA)" : nil)
+                band = formatBand(lte?.band, fallback: nil, prefixIfNumeric: "B", suffix: (lte?.ca == true) ? " (CA)" : nil)
                 bars = lte?.bars
                 pci = (lte?.cellId.isEmpty == false) ? lte!.cellId : "—"
             }
@@ -114,16 +114,19 @@ enum SignalSampler {
         return "Rất yếu"
     }
 
-    private static func formatBand(_ primary: String?, fallback: String?, suffix: String? = nil) -> String {
+    private static func formatBand(_ primary: String?, fallback: String?, prefixIfNumeric: String? = nil, suffix: String? = nil) -> String {
         let p = primary?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let f = fallback?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let value: String
+        var value: String
         if !p.isEmpty && p.caseInsensitiveCompare("unknown") != .orderedSame {
             value = p
         } else if !f.isEmpty && f.caseInsensitiveCompare("unknown") != .orderedSame {
             value = f
         } else {
             value = "—"
+        }
+        if value != "—", let prefix = prefixIfNumeric, !prefix.isEmpty, value.allSatisfy(\.isNumber) {
+            value = prefix + value
         }
         if value == "—" || suffix == nil || suffix?.isEmpty == true {
             return value
