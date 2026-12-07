@@ -1,4 +1,5 @@
 import Foundation
+import Network
 
 private struct WidgetLanResponse: Decodable {
     let ok: Bool?
@@ -16,13 +17,17 @@ private struct WidgetLanResponse: Decodable {
 }
 
 enum M2000WidgetFetcher {
-    /// 1-shot fetch: ưu tiên LAN (<0.2s), nếu không có Wi-Fi M2000 thì gọi 1 gói EMQX Cloud rồi ngắt ngay!
+    /// 1-shot fetch siêu nhanh:
+    /// - Nếu đang dùng 5G/4G di động (không có Wi-Fi) -> BỎ QUA LAN ngay lập tức (0ms), gọi thẳng EMQX Cloud!
+    /// - Nếu đang kết nối Wi-Fi -> thử LAN nhanh tối đa 0.55s; không phải Wi-Fi M2000 thì nhảy sang EMQX Cloud ngay.
     static func fetchLatestSnapshot() async -> WidgetSnapshot? {
         let cfg = WidgetSnapshotStore.loadConfig()
 
-        if let lanSnap = await fetchViaLan(cfg: cfg) {
-            WidgetSnapshotStore.saveSnapshot(lanSnap, reloadWidget: false)
-            return lanSnap
+        if await isOnWiFi() {
+            if let lanSnap = await fetchViaLan(cfg: cfg) {
+                WidgetSnapshotStore.saveSnapshot(lanSnap, reloadWidget: false)
+                return lanSnap
+            }
         }
 
         if let cloudSnap = await fetchViaCloud(cfg: cfg) {
@@ -33,15 +38,40 @@ enum M2000WidgetFetcher {
         return WidgetSnapshotStore.loadSnapshot()
     }
 
+    /// Kiểm tra tức thì xem thiết bị có đang dùng Wi-Fi không (< 5ms), tránh chờ timeout LAN khi đang dùng 5G/4G.
+    private static func isOnWiFi() async -> Bool {
+        await withCheckedContinuation { continuation in
+            let monitor = NWPathMonitor()
+            let lock = NSLock()
+            var done = false
+            func finish(_ val: Bool) {
+                lock.lock()
+                if done { lock.unlock(); return }
+                done = true
+                lock.unlock()
+                monitor.cancel()
+                continuation.resume(returning: val)
+            }
+            monitor.pathUpdateHandler = { path in
+                finish(path.status == .satisfied && path.usesInterfaceType(.wifi))
+            }
+            let q = DispatchQueue(label: "m2000.widget.netcheck")
+            monitor.start(queue: q)
+            q.asyncAfter(deadline: .now() + 0.12) {
+                finish(true) // Fallback an toàn nếu không xác định kịp
+            }
+        }
+    }
+
     private static func fetchViaLan(cfg: WidgetConnectionConfig) async -> WidgetSnapshot? {
         guard let url = URL(string: "http://\(cfg.routerIp):8899/api/widget") else { return nil }
         var req = URLRequest(url: url)
-        req.timeoutInterval = 2.0
+        req.timeoutInterval = 0.55
         req.setValue(cfg.apiToken, forHTTPHeaderField: "X-Api-Token")
 
         let sessionCfg = URLSessionConfiguration.ephemeral
-        sessionCfg.timeoutIntervalForRequest = 2.0
-        sessionCfg.timeoutIntervalForResource = 2.5
+        sessionCfg.timeoutIntervalForRequest = 0.55
+        sessionCfg.timeoutIntervalForResource = 0.70
         let session = URLSession(configuration: sessionCfg)
         defer { session.invalidateAndCancel() }
 
@@ -64,7 +94,7 @@ enum M2000WidgetFetcher {
             let lock = NSLock()
             var finished = false
             var retainedSnap: WidgetSnapshot?
-            var requestedRefresh = false
+            var requestedWidget = false
 
             func complete(_ snap: WidgetSnapshot?) {
                 lock.lock()
@@ -81,10 +111,11 @@ enum M2000WidgetFetcher {
             client.onStateChange = { state in
                 switch state {
                 case .connected:
-                    if !requestedRefresh {
-                        requestedRefresh = true
+                    if !requestedWidget {
+                        requestedWidget = true
                         let cid = Int.random(in: 1000...9999)
-                        client.publish(topic: "m2000/cmd", message: "\(cid)|refresh")
+                        // Gọi lệnh siêu nhẹ "widget" (< 0.2s trên M2000) để nhận m2000/widget ngay lập tức
+                        client.publish(topic: "m2000/cmd", message: "\(cid)|widget")
                     }
                 case .failed:
                     complete(retainedSnap)
@@ -94,20 +125,20 @@ enum M2000WidgetFetcher {
             }
 
             client.onMessage = { topic, data in
-                guard topic == "m2000/status",
-                      let decoded = try? JSONDecoder().decode(WidgetLanResponse.self, from: data) else {
+                if topic == "m2000/widget",
+                   let decoded = try? JSONDecoder().decode(WidgetLanResponse.self, from: data) {
+                    // Gói tươi trực tiếp từ /api/widget trên M2000 -> hoàn tất & ngắt ngay!
+                    complete(buildSnapshot(from: decoded, source: "Cloud"))
                     return
                 }
-                let snap = buildSnapshot(from: decoded, source: "Cloud")
-                if retainedSnap == nil {
-                    // Gói đầu có thể là retained cũ; chờ thêm tối đa 1.8s cho gói tươi vừa refresh
-                    retainedSnap = snap
-                    DispatchQueue.global().asyncAfter(deadline: .now() + 1.8) {
-                        complete(retainedSnap)
+                if topic == "m2000/status",
+                   let decoded = try? JSONDecoder().decode(WidgetLanResponse.self, from: data) {
+                    let snap = buildSnapshot(from: decoded, source: "Cloud")
+                    if retainedSnap == nil {
+                        retainedSnap = snap
+                    } else {
+                        complete(snap)
                     }
-                } else {
-                    // Gói thứ 2 chắc chắn là gói tươi M2000 vừa trả về -> hoàn tất ngay!
-                    complete(snap)
                 }
             }
 
@@ -116,11 +147,11 @@ enum M2000WidgetFetcher {
                 port: UInt16(cfg.mqttPort),
                 username: cfg.mqttUser,
                 password: cfg.mqttPass,
-                subscriptions: ["m2000/status"]
+                subscriptions: ["m2000/widget", "m2000/status"]
             )
 
-            // Timeout an toàn 5 giây để không bao giờ giữ kết nối tốn pin
-            DispatchQueue.global().asyncAfter(deadline: .now() + 5.0) {
+            // Timeout an toàn 3.5 giây (nếu M2000 ngủ sâu vẫn trả retainedSnap ngay không treo)
+            DispatchQueue.global().asyncAfter(deadline: .now() + 3.5) {
                 complete(retainedSnap)
             }
         }
