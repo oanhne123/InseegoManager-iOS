@@ -486,8 +486,8 @@ final class VpnDnsApi {
         return resp
     }
 
-    func setWarpEnabled(ip: String, token: String, enabled: Bool) async throws -> BasicActionResponse {
-        let resp: BasicActionResponse = try await send(
+    func setWarpEnabled(ip: String, token: String, enabled: Bool) async throws -> WarpActionResponse {
+        let resp: WarpActionResponse = try await send(
             ip: ip, token: token, method: "POST", path: "/api/warp/set",
             query: [("enabled", enabled ? "1" : "0")], timeout: 8
         )
@@ -626,4 +626,11 @@ struct WarpStatus: Decodable, Sendable {
     let running: Bool
     let ip: String?
     let colo: String?
+}
+
+struct WarpActionResponse: Decodable, Sendable {
+    let ok: Bool
+    let enabled: Bool?
+    let action: String?
+    let error: String?
 }
