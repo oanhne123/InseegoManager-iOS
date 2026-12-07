@@ -25,6 +25,12 @@ struct VpnDnsView: View {
     @State private var hasAuth = false
     @State private var externalIp = ""
 
+    @State private var warpInstalled = false
+    @State private var warpRunning = false
+    @State private var warpIp = ""
+    @State private var warpColo = ""
+    @State private var isTogglingWarp = false
+
     @State private var vpnGateCountries: [VpnGateCountryItem] = []
     @State private var isLoadingVpnGate = false
 
@@ -73,6 +79,7 @@ struct VpnDnsView: View {
             }
 
             if apiOnline {
+                warpSection
                 dnsSection
                 vpnStatusSection
                 ovpnProfilesSection
@@ -105,6 +112,67 @@ struct VpnDnsView: View {
     }
 
     // MARK: - Sections
+
+    private var warpSection: some View {
+        let isOn = warpRunning || vpnStatusRaw.hasPrefix("up:WARP-1.1.1.1")
+        let isConnecting = vpnStatusRaw.hasPrefix("connecting:WARP-1.1.1.1")
+        return Section {
+            HStack(spacing: 12) {
+                Image(systemName: isOn ? "bolt.shield.fill" : "shield.lefthalf.filled")
+                    .font(.title2)
+                    .foregroundStyle(isOn ? .orange : .secondary)
+                    .frame(width: 34, height: 34)
+                    .background((isOn ? Color.orange : Color.secondary).opacity(0.14))
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Cloudflare WARP (1.1.1.1)")
+                        .font(.subheadline.weight(.semibold))
+                    if isConnecting || isTogglingWarp {
+                        Text(isOn ? "Đang tắt WARP..." : "Đang kết nối WARP (3-5 giây)...")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    } else if isOn {
+                        let ipText = !warpIp.isEmpty ? warpIp : externalIp
+                        let coloText = !warpColo.isEmpty ? " (\(warpColo))" : ""
+                        Text(ipText.isEmpty ? "Đang bật • Toàn bộ Wi-Fi qua 1.1.1.1" : "Đang bật • IP: \(ipText)\(coloText)")
+                            .font(.caption)
+                            .foregroundStyle(.green)
+                    } else if !warpInstalled {
+                        Text("Chưa cài trên M2000 (chạy mục 8 trong bộ cài)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("Đang tắt • Miễn phí, nhanh, 0 MB RAM khi tắt")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                Spacer()
+
+                if isTogglingWarp {
+                    ProgressView()
+                } else {
+                    Toggle("", isOn: Binding(
+                        get: { isOn },
+                        set: { newValue in
+                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            Task { await toggleWarp(enable: newValue) }
+                        }
+                    ))
+                    .labelsHidden()
+                    .tint(.orange)
+                    .disabled(!warpInstalled || isBusyAction)
+                }
+            }
+            .padding(.vertical, 2)
+        } header: {
+            Text("VPN Miễn phí 1.1.1.1 WARP")
+        } footer: {
+            Text("Khi bật, toàn bộ thiết bị kết nối Wi-Fi M2000 đi qua đường hầm Cloudflare WARP (WireGuard). Tắt đi sẽ dừng hẳn tiến trình, không tốn RAM/pin.")
+        }
+    }
 
     private var statusHeaderSection: some View {
         Section {
@@ -433,10 +501,49 @@ struct VpnDnsView: View {
             if let up = st.uptime_sec {
                 appVM.uptimeSeconds = up
             }
+            if let wst = try? await VpnDnsApi.shared.getWarpStatus(ip: routerIp, token: token) {
+                warpInstalled = wst.installed
+                warpRunning = wst.running
+                warpIp = wst.ip ?? ""
+                warpColo = wst.colo ?? ""
+            }
         } catch {
             apiOnline = false
             errorMessage = error.localizedDescription
         }
+    }
+
+    private func toggleWarp(enable: Bool) async {
+        isTogglingWarp = true
+        isBusyAction = true
+        errorMessage = nil
+        infoMessage = nil
+        warpRunning = enable
+        let token = apiToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            _ = try await VpnDnsApi.shared.setWarpEnabled(ip: routerIp, token: token, enabled: enable)
+            if enable {
+                vpnStatusRaw = "connecting:WARP-1.1.1.1:"
+                infoMessage = "Đang bật Cloudflare WARP 1.1.1.1..."
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+            } else {
+                vpnStatusRaw = "off"
+                warpIp = ""
+                warpColo = ""
+                infoMessage = "Đã tắt Cloudflare WARP 1.1.1.1 (0 MB RAM)."
+                try? await Task.sleep(nanoseconds: 800_000_000)
+            }
+            await refreshStatus()
+            if enable && warpRunning {
+                let ipInfo = warpIp.isEmpty ? "" : " (IP: \(warpIp))"
+                infoMessage = "Đã bật Cloudflare WARP 1.1.1.1\(ipInfo)."
+            }
+        } catch {
+            warpRunning = !enable
+            errorMessage = error.localizedDescription
+        }
+        isTogglingWarp = false
+        isBusyAction = false
     }
 
     private func applyDnsPreset(_ preset: DnsPresetItem) async {

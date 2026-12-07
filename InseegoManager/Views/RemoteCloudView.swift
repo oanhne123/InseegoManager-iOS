@@ -1100,6 +1100,7 @@ struct RemoteVpnDnsView: View {
     @State private var customPrimary = ""
     @State private var customSecondary = ""
     @State private var optimisticDnsId: String?
+    @State private var optimisticWarpOn: Bool?
 
     private func isPresetSelected(_ preset: DnsPresetItem, status st: CloudM2000Status) -> Bool {
         if let opt = optimisticDnsId {
@@ -1199,6 +1200,54 @@ struct RemoteVpnDnsView: View {
                     .disabled(customPrimary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
 
+                Section {
+                    let serverWarpOn = (st.vpn_status ?? "").hasPrefix("up:WARP-1.1.1.1")
+                    let serverWarpConnecting = (st.vpn_status ?? "").hasPrefix("connecting:WARP-1.1.1.1")
+                    let isWarpOn = optimisticWarpOn ?? serverWarpOn
+                    let isWarpPending = (vm.pendingActionKey == "warp_toggle")
+                    HStack(spacing: 12) {
+                        Image(systemName: isWarpOn ? "bolt.shield.fill" : "shield.lefthalf.filled")
+                            .font(.title3)
+                            .foregroundStyle(isWarpOn ? .orange : .secondary)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Cloudflare WARP (1.1.1.1)")
+                                .font(.subheadline.weight(.semibold))
+                            if serverWarpConnecting || isWarpPending {
+                                Text(isWarpOn ? "Đang bật WARP từ xa..." : "Đang tắt WARP từ xa...")
+                                    .font(.caption)
+                                    .foregroundStyle(.orange)
+                            } else if isWarpOn {
+                                Text(vpnDisplay(st.vpn_status ?? "up:WARP-1.1.1.1"))
+                                    .font(.caption)
+                                    .foregroundStyle(.green)
+                            } else {
+                                Text("Đang tắt • Bật 1 chạm cho toàn bộ Wi-Fi M2000")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        Spacer()
+                        if isWarpPending {
+                            ProgressView()
+                        } else {
+                            Toggle("", isOn: Binding(
+                                get: { isWarpOn },
+                                set: { enable in
+                                    optimisticWarpOn = enable
+                                    vm.sendCommand("warp_set", arg1: enable ? "1" : "0", uiKey: "warp_toggle")
+                                }
+                            ))
+                            .labelsHidden()
+                            .tint(.orange)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                } header: {
+                    Text("VPN Miễn phí 1.1.1.1 WARP")
+                } footer: {
+                    Text("Bật/tắt đường hầm Cloudflare WARP 1.1.1.1 từ xa qua EMQX Cloud. Khi tắt tiến trình dừng hẳn (0 MB RAM).")
+                }
+
                 Section("OpenVPN & IP công cộng") {
                     HStack {
                         Text("Trạng thái VPN").foregroundStyle(.secondary)
@@ -1263,6 +1312,9 @@ struct RemoteVpnDnsView: View {
         .onChange(of: vm.status?.dns_custom) { _ in
             optimisticDnsId = nil
         }
+        .onChange(of: vm.status?.vpn_status) { _ in
+            optimisticWarpOn = nil
+        }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { vm.sendCommand("refresh") } label: {
@@ -1276,6 +1328,14 @@ struct RemoteVpnDnsView: View {
         if raw.hasPrefix("up:") {
             let parts = raw.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
             let name = parts.count > 1 && !parts[1].isEmpty ? parts[1] : "OpenVPN"
+            let colo = parts.count > 2 ? parts[2] : ""
+            let ip = parts.count > 3 ? parts[3] : ""
+            var extras: [String] = []
+            if !colo.isEmpty { extras.append(colo) }
+            if !ip.isEmpty { extras.append(ip) }
+            if !extras.isEmpty {
+                return "Đang bật (\(name) • \(extras.joined(separator: " • ")))"
+            }
             return "Đang bật (\(name))"
         }
         if raw.hasPrefix("connecting") { return "Đang kết nối..." }

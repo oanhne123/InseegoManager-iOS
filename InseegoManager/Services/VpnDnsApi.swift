@@ -480,6 +480,21 @@ final class VpnDnsApi {
         return resp
     }
 
+    func getWarpStatus(ip: String, token: String) async throws -> WarpStatus {
+        let resp: WarpStatus = try await send(ip: ip, token: token, path: "/api/warp/status", timeout: 6)
+        if !resp.ok { throw VpnDnsApiError.serverError("warp_status_failed") }
+        return resp
+    }
+
+    func setWarpEnabled(ip: String, token: String, enabled: Bool) async throws -> BasicActionResponse {
+        let resp: BasicActionResponse = try await send(
+            ip: ip, token: token, method: "POST", path: "/api/warp/set",
+            query: [("enabled", enabled ? "1" : "0")], timeout: 8
+        )
+        if !resp.ok { throw VpnDnsApiError.serverError(resp.error ?? "warp_set_failed") }
+        return resp
+    }
+
     static func formatUptime(_ seconds: Int) -> String {
         guard seconds >= 0 else { return "—" }
         let d = seconds / 86400
@@ -603,4 +618,12 @@ struct Bypass80Status: Decodable, Sendable {
     let usb_online: Int?
     let hold_pct: Int?
     let resume_pct: Int?
+}
+
+struct WarpStatus: Decodable, Sendable {
+    let ok: Bool
+    let installed: Bool
+    let running: Bool
+    let ip: String?
+    let colo: String?
 }
