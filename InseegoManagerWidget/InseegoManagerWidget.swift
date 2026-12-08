@@ -13,6 +13,7 @@ struct RefreshM2000WidgetIntent: AppIntent {
 
     func perform() async throws -> some IntentResult {
         _ = await M2000WidgetFetcher.fetchLatestSnapshot()
+        WidgetCenter.shared.reloadAllTimelines()
         return .result()
     }
 }
@@ -60,36 +61,58 @@ struct M2000WidgetView: View {
         .m2000WidgetContainerBackground()
     }
 
+    private func scoreColor(_ score: Int) -> Color {
+        if score >= 70 { return .green }
+        if score >= 45 { return .orange }
+        return .red
+    }
+
     // MARK: Small (2x2)
 
     private var smallLayout: some View {
         let s = entry.snapshot
-        return VStack(alignment: .leading, spacing: 6) {
+        let isLan = (s.source == "LAN")
+        return VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 4) {
-                Circle()
-                    .fill(s.source == "LAN" ? Color.green : Color.blue)
-                    .frame(width: 7, height: 7)
-                Text("M2000")
-                    .font(.caption.weight(.bold))
-                    .lineLimit(1)
+                HStack(spacing: 3) {
+                    Circle()
+                        .fill(isLan ? Color.green : Color.blue)
+                        .frame(width: 6, height: 6)
+                    Text(s.source)
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(isLan ? .green : .blue)
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .background((isLan ? Color.green : Color.blue).opacity(0.15))
+                .clipShape(Capsule())
+
                 Spacer(minLength: 2)
                 refreshButton(compact: true)
             }
 
-            VStack(alignment: .leading, spacing: 1) {
-                Text(s.tech)
-                    .font(.headline.weight(.bold))
-                    .foregroundStyle(.blue)
-                    .lineLimit(1)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Text(s.tech)
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(.blue)
+                        .lineLimit(1)
+                    if let sc = s.signalScore {
+                        Text("\(sc)/100")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(scoreColor(sc))
+                            .lineLimit(1)
+                    }
+                }
                 Text(s.band)
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
 
-            Spacer(minLength: 2)
+            Spacer(minLength: 1)
 
-            HStack(spacing: 6) {
+            HStack(spacing: 4) {
                 Label("\(s.batteryPct)%", systemImage: s.bypass80Active ? "bolt.shield.fill" : (s.isCharging ? "battery.100.bolt" : "battery.75"))
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(s.batteryPct <= 25 ? .red : .green)
@@ -101,41 +124,43 @@ struct M2000WidgetView: View {
                     .lineLimit(1)
             }
 
-            HStack {
+            HStack(spacing: 4) {
                 Label(WidgetSnapshot.formatBytesCompact(s.todayBytes), systemImage: "arrow.up.arrow.down")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.purple)
                     .lineLimit(1)
                 Spacer(minLength: 2)
                 Text(WidgetSnapshot.formatTimeShort(s.updatedAt))
-                    .font(.system(size: 10, weight: .medium))
+                    .font(.system(size: 9, weight: .medium).monospacedDigit())
                     .foregroundStyle(.tertiary)
+                    .lineLimit(1)
             }
         }
-        .padding(2)
+        .padding(1)
     }
 
     // MARK: Medium (4x2)
 
     private var mediumLayout: some View {
         let s = entry.snapshot
+        let isLan = (s.source == "LAN")
         return VStack(spacing: 8) {
             HStack(spacing: 6) {
                 Circle()
-                    .fill(s.source == "LAN" ? Color.green : Color.blue)
+                    .fill(isLan ? Color.green : Color.blue)
                     .frame(width: 8, height: 8)
                 Text("Inseego M2000")
                     .font(.caption.weight(.bold))
                 Text(s.source)
-                    .font(.system(size: 9, weight: .bold))
-                    .padding(.horizontal, 5)
+                    .font(.system(size: 10, weight: .bold))
+                    .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background((s.source == "LAN" ? Color.green : Color.blue).opacity(0.15))
-                    .foregroundStyle(s.source == "LAN" ? .green : .blue)
+                    .background((isLan ? Color.green : Color.blue).opacity(0.16))
+                    .foregroundStyle(isLan ? .green : .blue)
                     .clipShape(Capsule())
                 Spacer()
                 Text(WidgetSnapshot.formatTimeShort(s.updatedAt))
-                    .font(.caption2)
+                    .font(.caption2.monospacedDigit())
                     .foregroundStyle(.secondary)
                 refreshButton(compact: false)
             }
@@ -144,7 +169,7 @@ struct M2000WidgetView: View {
                 metricTile(
                     icon: "antenna.radiowaves.left.and.right",
                     tint: .blue,
-                    title: "Công nghệ",
+                    title: s.signalScore.map { "Sóng \($0)/100" } ?? "Công nghệ",
                     value: s.tech,
                     sub: s.band
                 )
@@ -170,7 +195,7 @@ struct M2000WidgetView: View {
                     tint: .purple,
                     title: "Data hôm nay",
                     value: WidgetSnapshot.formatBytesCompact(s.todayBytes),
-                    sub: s.rsrp.map { "Sóng \($0) dBm" } ?? "Hôm nay"
+                    sub: s.rsrp.map { "\($0) dBm" } ?? "Hôm nay"
                 )
             }
         }
@@ -213,23 +238,37 @@ struct M2000WidgetView: View {
         if #available(iOS 17.0, *) {
             Button(intent: RefreshM2000WidgetIntent()) {
                 if compact {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.caption2.weight(.bold))
-                        .padding(5)
-                        .background(Color.blue.opacity(0.14))
-                        .foregroundStyle(.blue)
-                        .clipShape(Circle())
-                } else {
                     HStack(spacing: 3) {
                         Image(systemName: "arrow.clockwise")
-                        Text("Cập nhật")
+                            .font(.system(size: 11, weight: .bold))
+                        Text("Tải")
+                            .font(.system(size: 10, weight: .bold))
                     }
-                    .font(.system(size: 10, weight: .semibold))
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(Color.blue.opacity(0.14))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 6)
+                    .background(Color.blue.opacity(0.18))
+                    .overlay(
+                        Capsule().stroke(Color.blue.opacity(0.35), lineWidth: 0.8)
+                    )
                     .foregroundStyle(.blue)
                     .clipShape(Capsule())
+                    .contentShape(Capsule())
+                } else {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 11, weight: .bold))
+                        Text("Cập nhật")
+                            .font(.system(size: 11, weight: .bold))
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Color.blue.opacity(0.18))
+                    .overlay(
+                        Capsule().stroke(Color.blue.opacity(0.35), lineWidth: 0.8)
+                    )
+                    .foregroundStyle(.blue)
+                    .clipShape(Capsule())
+                    .contentShape(Capsule())
                 }
             }
             .buttonStyle(.plain)
@@ -264,7 +303,7 @@ struct M2000StatusWidget: Widget {
             M2000WidgetView(entry: entry)
         }
         .configurationDisplayName("Inseego M2000")
-        .description("Xem nhanh sóng 5G/4G, Pin, Nhiệt độ và Data hôm nay. Chỉ gọi mạng khi bạn bấm Cập nhật (tiết kiệm pin tối đa).")
+        .description("Hiển thị sóng 5G/4G, điểm sóng /100, pin, nhiệt độ và data hôm nay. Không tự gọi nền — chỉ cập nhật khi bấm nút Tải.")
         .supportedFamilies([.systemSmall, .systemMedium])
     }
 }

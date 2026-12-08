@@ -1203,7 +1203,7 @@ struct RemoteVpnDnsView: View {
                 Section {
                     let serverWarpOn = (st.vpn_status ?? "").hasPrefix("up:WARP-1.1.1.1")
                     let serverWarpConnecting = (st.vpn_status ?? "").hasPrefix("connecting:WARP-1.1.1.1")
-                    let isWarpOn = optimisticWarpOn ?? serverWarpOn
+                    let isWarpOn = optimisticWarpOn ?? (serverWarpOn || serverWarpConnecting)
                     let isWarpPending = (vm.pendingActionKey == "warp_toggle")
                     HStack(spacing: 12) {
                         Image(systemName: isWarpOn ? "bolt.shield.fill" : "shield.lefthalf.filled")
@@ -1213,13 +1213,17 @@ struct RemoteVpnDnsView: View {
                             Text("Cloudflare WARP (1.1.1.1)")
                                 .font(.subheadline.weight(.semibold))
                             if serverWarpConnecting || isWarpPending {
-                                Text(isWarpOn ? "Đang bật WARP từ xa..." : "Đang tắt WARP từ xa...")
+                                Text(isWarpOn ? "Đang bật WARP (3-5 giây)..." : "Đang tắt WARP...")
                                     .font(.caption)
                                     .foregroundStyle(.orange)
-                            } else if isWarpOn {
+                            } else if serverWarpOn {
                                 Text(vpnDisplay(st.vpn_status ?? "up:WARP-1.1.1.1"))
                                     .font(.caption)
                                     .foregroundStyle(.green)
+                            } else if isWarpOn {
+                                Text("Đang chờ M2000 kết nối WARP...")
+                                    .font(.caption)
+                                    .foregroundStyle(.orange)
                             } else {
                                 Text("Đang tắt • Bật 1 chạm cho toàn bộ Wi-Fi M2000")
                                     .font(.caption)
@@ -1312,8 +1316,19 @@ struct RemoteVpnDnsView: View {
         .onChange(of: vm.status?.dns_custom) { _ in
             optimisticDnsId = nil
         }
-        .onChange(of: vm.status?.vpn_status) { _ in
-            optimisticWarpOn = nil
+        .onChange(of: vm.status?.vpn_status) { newVal in
+            let v = newVal ?? "off"
+            guard let target = optimisticWarpOn else { return }
+            if target {
+                // Chỉ xóa optimistic khi đã lên hẳn WARP hoặc có lỗi thật, không giật ngược khi đang connecting/off cũ
+                if v.hasPrefix("up:WARP-1.1.1.1") || v.hasPrefix("error:") {
+                    optimisticWarpOn = nil
+                }
+            } else {
+                if v == "off" || !v.contains("WARP-1.1.1.1") {
+                    optimisticWarpOn = nil
+                }
+            }
         }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {

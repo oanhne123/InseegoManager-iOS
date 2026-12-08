@@ -7,6 +7,7 @@ struct WidgetSnapshot: Codable, Sendable {
     var tech: String
     var band: String
     var rsrp: Int?
+    var snr: Int? = nil
     var batteryPct: Int
     var isCharging: Bool
     var bypass80Active: Bool
@@ -17,10 +18,22 @@ struct WidgetSnapshot: Codable, Sendable {
     var source: String // "LAN" or "Cloud"
     var updatedAt: Date
 
+    /// Điểm chất lượng sóng 0..100 (đồng nhất công thức với biểu đồ sóng trực tiếp SignalSampler)
+    var signalScore: Int? {
+        guard let rsrp, rsrp != 0 else { return nil }
+        let rsrpNorm = min(max((Double(rsrp) - (-125.0)) / ((-55.0) - (-125.0)), 0.0), 1.0)
+        if let snr {
+            let snrNorm = min(max((Double(snr) - (-5.0)) / (25.0 - (-5.0)), 0.0), 1.0)
+            return Int(((rsrpNorm * 80.0) + (snrNorm * 20.0)).rounded())
+        }
+        return Int((rsrpNorm * 100.0).rounded())
+    }
+
     static let placeholder = WidgetSnapshot(
         tech: "5G NR",
         band: "n41 + B3",
         rsrp: -82,
+        snr: 19,
         batteryPct: 80,
         isCharging: false,
         bypass80Active: true,
@@ -45,7 +58,7 @@ struct WidgetSnapshot: Codable, Sendable {
 
     static func formatTimeShort(_ date: Date) -> String {
         let f = DateFormatter()
-        f.dateFormat = "HH:mm"
+        f.dateFormat = "HH:mm:ss"
         return f.string(from: date)
     }
 }

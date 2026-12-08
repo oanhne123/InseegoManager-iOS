@@ -7,6 +7,7 @@ private struct WidgetLanResponse: Decodable {
     let band: String?
     let lte_band: String?
     let rsrp: Int?
+    let snr: Int?
     let batt_cap: Int?
     let batt_online: Int?
     let batt_ma: Int?
@@ -66,12 +67,12 @@ enum M2000WidgetFetcher {
     private static func fetchViaLan(cfg: WidgetConnectionConfig) async -> WidgetSnapshot? {
         guard let url = URL(string: "http://\(cfg.routerIp):8899/api/widget") else { return nil }
         var req = URLRequest(url: url)
-        req.timeoutInterval = 0.55
+        req.timeoutInterval = 1.25
         req.setValue(cfg.apiToken, forHTTPHeaderField: "X-Api-Token")
 
         let sessionCfg = URLSessionConfiguration.ephemeral
-        sessionCfg.timeoutIntervalForRequest = 0.55
-        sessionCfg.timeoutIntervalForResource = 0.70
+        sessionCfg.timeoutIntervalForRequest = 1.25
+        sessionCfg.timeoutIntervalForResource = 1.50
         let session = URLSession(configuration: sessionCfg)
         defer { session.invalidateAndCancel() }
 
@@ -203,6 +204,7 @@ enum M2000WidgetFetcher {
             tech: techDisp,
             band: bandDisp,
             rsrp: (d.rsrp ?? 0) != 0 ? d.rsrp : nil,
+            snr: d.snr,
             batteryPct: max(0, cap),
             isCharging: isCharging,
             bypass80Active: bpActive,

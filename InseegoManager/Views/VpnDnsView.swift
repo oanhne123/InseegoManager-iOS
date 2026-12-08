@@ -129,7 +129,7 @@ struct VpnDnsView: View {
                     Text("Cloudflare WARP (1.1.1.1)")
                         .font(.subheadline.weight(.semibold))
                     if isConnecting || isTogglingWarp {
-                        Text(isOn ? "Đang tắt WARP..." : "Đang kết nối WARP (3-5 giây)...")
+                        Text(isOn ? "Đang kết nối WARP (3-5 giây)..." : "Đang tắt WARP...")
                             .font(.caption)
                             .foregroundStyle(.orange)
                     } else if isOn {
