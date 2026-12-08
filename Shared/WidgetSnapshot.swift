@@ -48,8 +48,7 @@ struct WidgetSnapshot: Codable, Sendable {
     static func formatBytesCompact(_ bytes: Int64) -> String {
         let b = Double(max(0, bytes))
         let gb = b / 1_073_741_824.0
-        if gb >= 100 { return String(format: "%.0f GB", gb) }
-        if gb >= 10 { return String(format: "%.1f GB", gb) }
+        if gb >= 100 { return String(format: "%.1f GB", gb) }
         if gb >= 1 { return String(format: "%.2f GB", gb) }
         let mb = b / 1_048_576.0
         if mb >= 1 { return String(format: "%.0f MB", mb) }

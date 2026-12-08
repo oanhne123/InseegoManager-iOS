@@ -124,16 +124,23 @@ struct M2000WidgetView: View {
                     .lineLimit(1)
             }
 
-            HStack(spacing: 4) {
-                Label(WidgetSnapshot.formatBytesCompact(s.todayBytes), systemImage: "arrow.up.arrow.down")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.purple)
-                    .lineLimit(1)
+            HStack(spacing: 3) {
+                HStack(spacing: 2) {
+                    Image(systemName: "arrow.up.arrow.down")
+                        .font(.system(size: 9, weight: .bold))
+                    Text(WidgetSnapshot.formatBytesCompact(s.todayBytes))
+                        .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
+                .foregroundStyle(.purple)
+                .layoutPriority(1)
                 Spacer(minLength: 2)
                 Text(WidgetSnapshot.formatTimeShort(s.updatedAt))
-                    .font(.system(size: 9, weight: .medium).monospacedDigit())
+                    .font(.system(size: 8.5, weight: .medium).monospacedDigit())
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
         }
         .padding(1)
