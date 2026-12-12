@@ -2,6 +2,7 @@ import Foundation
 
 enum AppRoute: String, CaseIterable, Identifiable, Hashable {
     case deviceInfo
+    case cellLock
     case signalChart
     case battery
     case wifi

@@ -19,6 +19,7 @@ struct DashboardView: View {
 
     private let menuItems: [MenuItem] = [
         MenuItem(route: .deviceInfo, title: "Thiết bị & Khóa băng", subtitle: "4G/5G NR, Quét băng, APN, TTL, IMEI", icon: "antenna.radiowaves.left.and.right", color: .blue),
+        MenuItem(route: .cellLock, title: "Quét & Khóa Trạm (PCI)", subtitle: "Quét trạm khỏe tốt nhất, khóa cứng PCI & gỡ khóa", icon: "dot.radiowaves.left.and.right", color: .orange),
         MenuItem(route: .signalChart, title: "Biểu đồ sóng trực tiếp", subtitle: "RSRP, SNR & Nhiệt độ theo thời gian thực", icon: "chart.xyaxis.line", color: .green),
         MenuItem(route: .battery, title: "Pin & Chế độ nguồn", subtitle: "Battery Health, Sạc thủ công, Router 24/7", icon: "battery.75", color: .orange),
         MenuItem(route: .wifi, title: "Cài đặt Wi-Fi", subtitle: "Tên mạng (SSID), mật khẩu & chế độ ngủ Wi-Fi", icon: "wifi", color: .indigo),

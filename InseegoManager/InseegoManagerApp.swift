@@ -14,6 +14,8 @@ struct InseegoManagerApp: App {
                                 switch route {
                                 case .deviceInfo:
                                     DeviceInfoView()
+                                case .cellLock:
+                                    CellLockView()
                                 case .signalChart:
                                     SignalChartView()
                                 case .battery:

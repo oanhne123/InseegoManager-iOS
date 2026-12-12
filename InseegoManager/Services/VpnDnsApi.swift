@@ -495,6 +495,29 @@ final class VpnDnsApi {
         return resp
     }
 
+    func scanCells(ip: String, token: String) async throws -> CellScanResponse {
+        let resp: CellScanResponse = try await send(ip: ip, token: token, path: "/api/cell/scan", timeout: 12)
+        if !resp.ok { throw VpnDnsApiError.serverError(resp.error ?? "cell_scan_failed") }
+        return resp
+    }
+
+    func lockCell(ip: String, token: String, earfcn: Int, pci: Int) async throws -> CellLockActionResponse {
+        let resp: CellLockActionResponse = try await send(
+            ip: ip, token: token, method: "POST", path: "/api/cell/lock",
+            query: [("earfcn", "\(earfcn)"), ("pci", "\(pci)")], timeout: 10
+        )
+        if !resp.ok { throw VpnDnsApiError.serverError(resp.error ?? "cell_lock_failed") }
+        return resp
+    }
+
+    func unlockCell(ip: String, token: String) async throws -> CellLockActionResponse {
+        let resp: CellLockActionResponse = try await send(
+            ip: ip, token: token, method: "POST", path: "/api/cell/unlock", timeout: 10
+        )
+        if !resp.ok { throw VpnDnsApiError.serverError(resp.error ?? "cell_unlock_failed") }
+        return resp
+    }
+
     static func formatUptime(_ seconds: Int) -> String {
         guard seconds >= 0 else { return "—" }
         let d = seconds / 86400
@@ -632,5 +655,42 @@ struct WarpActionResponse: Decodable, Sendable {
     let ok: Bool
     let enabled: Bool?
     let action: String?
+    let error: String?
+}
+
+struct CellTowerItem: Decodable, Identifiable, Hashable, Sendable {
+    let pci: Int
+    let earfcn: Int
+    let band: Int
+    let rsrp: Double
+    let rsrq: Double
+    let score: Int
+    let serving: Bool
+    let best: Bool
+
+    var id: String { "\(pci)_\(earfcn)" }
+}
+
+struct CellScanResponse: Decodable, Sendable {
+    let ok: Bool
+    let locked: Bool?
+    let lock_earfcn: Int?
+    let lock_pci: Int?
+    let lock_hex: String?
+    let nr5g_pci: Int?
+    let nr5g_band: Int?
+    let nr5g_rsrp: Int?
+    let nr5g_snr: Int?
+    let cells: [CellTowerItem]?
+    let error: String?
+}
+
+struct CellLockActionResponse: Decodable, Sendable {
+    let ok: Bool
+    let locked: Bool?
+    let earfcn: Int?
+    let pci: Int?
+    let hex: String?
+    let needs_reboot: Bool?
     let error: String?
 }
